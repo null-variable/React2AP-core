@@ -69,6 +69,7 @@ add_library(react2ap_engine STATIC
   src/engine/json.cpp
   src/engine/node_graph.cpp
   src/engine/node_graph_process.cpp
+  src/engine/parameter_text.cpp
   src/engine/parameters.cpp
   src/engine/semver.cpp
   src/engine/session.cpp
