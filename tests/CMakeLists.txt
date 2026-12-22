@@ -8,6 +8,7 @@ add_executable(react2ap_tests
   graph_test.cpp
   halfband_test.cpp
   impulse_test.cpp
+  parameter_text_test.cpp
   partitioned_convolver_test.cpp
   session_test.cpp
   state_test.cpp
