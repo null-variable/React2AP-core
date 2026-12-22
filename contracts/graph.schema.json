@@ -1,0 +1,518 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "React2AP graph.json",
+  "description": "The plugin description the build tool writes and the engine reads, format 1.0. This schema covers the shape of the file. Rules that compare values with each other or with blocks.json (unique ids, references, ranges, units, ports, cycles) are checked by the build tool and the engine.",
+  "type": "object",
+  "required": ["irVersion", "plugin", "buses", "parameters", "graph"],
+  "additionalProperties": false,
+  "properties": {
+    "irVersion": { "const": "1.0", "description": "Format version, major.minor." },
+    "plugin": { "$ref": "#/$defs/plugin" },
+    "buses": { "type": "array", "items": { "$ref": "#/$defs/bus" } },
+    "parameters": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/parameter" } },
+    "graph": {
+      "description": "The top-level processing graph and its file resources.",
+      "type": "object",
+      "required": ["nodes", "edges", "resources"],
+      "additionalProperties": false,
+      "properties": {
+        "nodes": { "$ref": "#/$defs/nodes" },
+        "edges": { "$ref": "#/$defs/edges" },
+        "resources": { "type": "array", "items": { "$ref": "#/$defs/resource" } }
+      }
+    },
+    "subgraphs": { "type": "array", "items": { "$ref": "#/$defs/subgraph" } },
+    "streams": { "type": "array", "items": { "$ref": "#/$defs/stream" } },
+    "migrations": { "type": "array", "items": { "$ref": "#/$defs/migration" } }
+  },
+  "allOf": [
+    {
+      "if": { "$ref": "#/$defs/isEffect" },
+      "then": {
+        "properties": {
+          "buses": {
+            "allOf": [
+              { "contains": { "$ref": "#/$defs/mainAudioInput" }, "maxContains": 1 },
+              { "contains": { "$ref": "#/$defs/mainAudioOutput" }, "maxContains": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": { "$ref": "#/$defs/isInstrument" },
+      "then": {
+        "properties": {
+          "buses": {
+            "allOf": [
+              { "contains": { "$ref": "#/$defs/midiInput" } },
+              { "contains": { "$ref": "#/$defs/mainAudioOutput" }, "maxContains": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": { "$ref": "#/$defs/isMidi" },
+      "then": {
+        "properties": {
+          "buses": {
+            "allOf": [
+              { "contains": { "$ref": "#/$defs/midiInput" }, "maxContains": 1 },
+              { "contains": { "$ref": "#/$defs/midiOutput" }, "maxContains": 1 }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9_]{0,63}$" },
+    "text": { "type": "string", "minLength": 1 },
+    "semver": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "int32": { "type": "integer", "minimum": -2147483647, "maximum": 2147483647 },
+    "positiveInt32": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+    "numberPair": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+
+    "isEffect": { "$comment": "Selects the bus rules.", "properties": { "plugin": { "properties": { "kind": { "const": "effect" } } } } },
+    "isInstrument": { "properties": { "plugin": { "properties": { "kind": { "const": "instrument" } } } } },
+    "isMidi": { "properties": { "plugin": { "properties": { "kind": { "const": "midi" } } } } },
+    "mainAudioInput": {
+      "properties": { "direction": { "const": "in" }, "kind": { "const": "audio" }, "main": { "const": true } }
+    },
+    "mainAudioOutput": {
+      "properties": { "direction": { "const": "out" }, "kind": { "const": "audio" }, "main": { "const": true } }
+    },
+    "midiInput": { "properties": { "direction": { "const": "in" }, "kind": { "const": "midi" } } },
+    "midiOutput": { "properties": { "direction": { "const": "out" }, "kind": { "const": "midi" } } },
+
+    "plugin": {
+      "description": "Metadata and the identifiers of each plugin format.",
+      "type": "object",
+      "required": ["id", "name", "vendor", "version", "kind", "sdkVersion", "formats", "ui"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Reverse domain name. Changing it after release makes a different plugin.",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$"
+        },
+        "name": { "$ref": "#/$defs/text" },
+        "vendor": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/semver", "description": "Plugin version. Migrations compare against it." },
+        "kind": { "enum": ["effect", "instrument", "midi"] },
+        "sdkVersion": { "$ref": "#/$defs/text", "description": "SDK that wrote the file. The engine only records it." },
+        "formats": {
+          "type": "object",
+          "required": ["clap", "vst3", "au"],
+          "additionalProperties": false,
+          "properties": {
+            "clap": {
+              "type": "object",
+              "required": ["id"],
+              "additionalProperties": false,
+              "properties": { "id": { "$ref": "#/$defs/text", "description": "Equal to plugin.id." } }
+            },
+            "vst3": {
+              "type": "object",
+              "required": ["classId"],
+              "additionalProperties": false,
+              "properties": {
+                "classId": {
+                  "description": "UUIDv5 of plugin.id in the SDK namespace 5875beb2-2631-4c26-8dcc-0481769ba230, as uppercase hex.",
+                  "type": "string",
+                  "pattern": "^[0-9A-F]{32}$"
+                }
+              }
+            },
+            "au": {
+              "type": "object",
+              "required": ["type", "subtype", "manufacturer"],
+              "additionalProperties": false,
+              "properties": {
+                "type": { "enum": ["aufx", "aumu", "aumi"], "description": "Follows plugin.kind." },
+                "subtype": { "type": "string", "pattern": "^[ -~]{4}$" },
+                "manufacturer": {
+                  "description": "Four ASCII characters with an uppercase letter. Apple reserves all-lowercase codes.",
+                  "type": "string",
+                  "pattern": "^(?=.*[A-Z])[ -~]{4}$"
+                }
+              }
+            }
+          }
+        },
+        "ui": {
+          "description": "null when the plugin has no screen.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["width", "height", "resizable", "aspectRatio"],
+              "additionalProperties": false,
+              "properties": {
+                "width": { "$ref": "#/$defs/positiveInt32" },
+                "height": { "$ref": "#/$defs/positiveInt32" },
+                "resizable": { "type": "boolean" },
+                "aspectRatio": {
+                  "description": "null, or [width, height].",
+                  "oneOf": [
+                    { "type": "null" },
+                    { "$ref": "#/$defs/numberPair", "items": { "exclusiveMinimum": 0 } }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "effect" }, "formats": { "$ref": "#/$defs/auEffect" } } },
+        { "properties": { "kind": { "const": "instrument" }, "formats": { "$ref": "#/$defs/auInstrument" } } },
+        { "properties": { "kind": { "const": "midi" }, "formats": { "$ref": "#/$defs/auMidi" } } }
+      ]
+    },
+    "auEffect": { "properties": { "au": { "properties": { "type": { "const": "aufx" } } } } },
+    "auInstrument": { "properties": { "au": { "properties": { "type": { "const": "aumu" } } } } },
+    "auMidi": { "properties": { "au": { "properties": { "type": { "const": "aumi" } } } } },
+
+    "bus": {
+      "description": "Ids are unique per direction. A direction with audio buses has exactly one main audio bus.",
+      "type": "object",
+      "required": ["id", "direction", "kind", "main"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "direction": { "enum": ["in", "out"] },
+        "kind": { "enum": ["audio", "midi"] },
+        "channels": { "enum": [1, 2], "description": "Audio buses only." },
+        "main": { "type": "boolean" }
+      },
+      "if": { "properties": { "kind": { "const": "audio" } } },
+      "then": { "required": ["channels"] },
+      "else": { "properties": { "channels": false } }
+    },
+
+    "parameter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["float", "int", "bool", "choice"] } },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "float" } } }, "then": { "$ref": "#/$defs/floatParameter" } },
+        { "if": { "properties": { "type": { "const": "int" } } }, "then": { "$ref": "#/$defs/intParameter" } },
+        { "if": { "properties": { "type": { "const": "bool" } } }, "then": { "$ref": "#/$defs/boolParameter" } },
+        { "if": { "properties": { "type": { "const": "choice" } } }, "then": { "$ref": "#/$defs/choiceParameter" } }
+      ]
+    },
+    "parameterBase": {
+      "required": ["id", "hostId", "type", "name", "group", "default", "automatable", "flags"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "hostId": {
+          "description": "From the lock file. Starts as the 32-bit FNV-1a hash of the id with the top bit cleared.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "name": { "$ref": "#/$defs/text" },
+        "group": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/text" }] },
+        "automatable": { "type": "boolean" },
+        "flags": {
+          "description": "bypass: the host bypass. latency: connected to a setting that changes the latency.",
+          "type": "array",
+          "items": { "enum": ["bypass", "latency"] }
+        }
+      }
+    },
+    "notBypass": { "properties": { "flags": { "items": { "const": "latency" } } } },
+    "unit": { "enum": ["Hz", "dB", "ms", "s", "%", "semitones", "cents", "ratio", "samples", "bpm", null] },
+    "floatParameter": {
+      "description": "min < max, and the default lies between them.",
+      "allOf": [{ "$ref": "#/$defs/parameterBase" }, { "$ref": "#/$defs/notBypass" }],
+      "required": ["unit", "min", "max", "scale", "step", "smoothingMs"],
+      "properties": {
+        "id": true, "hostId": true, "type": true, "name": true, "group": true, "automatable": true, "flags": true,
+        "unit": { "$ref": "#/$defs/unit" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "default": { "type": "number" },
+        "scale": { "$ref": "#/$defs/scale" },
+        "step": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "smoothingMs": { "type": "number", "minimum": 0, "description": "0 changes the value at once." }
+      },
+      "if": { "properties": { "scale": { "properties": { "kind": { "const": "log" } } } } },
+      "then": { "properties": { "min": { "exclusiveMinimum": 0 } } },
+      "additionalProperties": false
+    },
+    "intParameter": {
+      "description": "min < max, and the default lies between them.",
+      "allOf": [{ "$ref": "#/$defs/parameterBase" }, { "$ref": "#/$defs/notBypass" }],
+      "required": ["unit", "min", "max"],
+      "properties": {
+        "id": true, "hostId": true, "type": true, "name": true, "group": true, "automatable": true, "flags": true,
+        "unit": { "$ref": "#/$defs/unit" },
+        "min": { "$ref": "#/$defs/int32" },
+        "max": { "$ref": "#/$defs/int32" },
+        "default": { "$ref": "#/$defs/int32" }
+      },
+      "additionalProperties": false
+    },
+    "boolParameter": {
+      "$ref": "#/$defs/parameterBase",
+      "properties": {
+        "id": true, "hostId": true, "type": true, "name": true, "group": true, "automatable": true, "flags": true,
+        "default": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "choiceParameter": {
+      "description": "The default is one of the options.",
+      "allOf": [{ "$ref": "#/$defs/parameterBase" }, { "$ref": "#/$defs/notBypass" }],
+      "required": ["options"],
+      "properties": {
+        "id": true, "hostId": true, "type": true, "name": true, "group": true, "automatable": true, "flags": true,
+        "default": { "$ref": "#/$defs/text" },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/text" }, "minItems": 1, "uniqueItems": true }
+      },
+      "additionalProperties": false
+    },
+    "scale": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": { "kind": { "enum": ["linear", "log"] } }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "center"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "skew" },
+            "center": { "type": "number", "description": "min < center < max." }
+          }
+        }
+      ]
+    },
+
+    "nodes": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/node" } },
+    "node": {
+      "type": "object",
+      "required": ["id", "type", "version", "bypass", "settings"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Unique across the top-level graph and every subgraph.",
+          "$ref": "#/$defs/id",
+          "not": { "enum": ["sub_in", "sub_out"] }
+        },
+        "type": { "$ref": "#/$defs/text", "description": "A block name from blocks.json." },
+        "version": { "$ref": "#/$defs/int32", "description": "Block behavior version, from the lock file." },
+        "bypass": {
+          "description": "null, or a bool value. While on, the node passes its input through, delayed by its latency.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["const"],
+              "additionalProperties": false,
+              "properties": { "const": { "type": "boolean" } }
+            },
+            { "$ref": "#/$defs/paramValue" }
+          ]
+        },
+        "settings": {
+          "description": "Setting name to value. A missing setting takes the default in blocks.json.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/settingValue" }
+        }
+      }
+    },
+    "settingValue": {
+      "description": "blocks.json lists which of these forms each setting accepts.",
+      "oneOf": [
+        { "$ref": "#/$defs/constValue" },
+        { "$ref": "#/$defs/beatsValue" },
+        { "$ref": "#/$defs/paramValue" },
+        { "$ref": "#/$defs/modValue" },
+        { "$ref": "#/$defs/resourceValue" }
+      ]
+    },
+    "constValue": {
+      "type": "object",
+      "required": ["const"],
+      "additionalProperties": false,
+      "properties": {
+        "const": {
+          "type": ["number", "boolean", "string", "array"],
+          "minLength": 1,
+          "items": { "type": "number" }
+        }
+      }
+    },
+    "beatsValue": {
+      "description": "A tempo-synced time. '.' is dotted, 't' is a triplet.",
+      "type": "object",
+      "required": ["beats"],
+      "additionalProperties": false,
+      "properties": { "beats": { "type": "string", "pattern": "^1/(1|2|4|8|16|32|64)[.t]?$" } }
+    },
+    "paramValue": {
+      "type": "object",
+      "required": ["param"],
+      "additionalProperties": false,
+      "properties": { "param": { "$ref": "#/$defs/id" } }
+    },
+    "resourceValue": {
+      "type": "object",
+      "required": ["resource"],
+      "additionalProperties": false,
+      "properties": { "resource": { "$ref": "#/$defs/id" } }
+    },
+    "modValue": {
+      "description": "Adds amount x source to the normalized base value. One source, or a list that is summed.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["mod", "amount", "base"],
+          "additionalProperties": false,
+          "properties": {
+            "mod": { "$ref": "#/$defs/id" },
+            "amount": { "$ref": "#/$defs/modAmount" },
+            "base": { "$ref": "#/$defs/modBase" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["mod", "base"],
+          "additionalProperties": false,
+          "properties": {
+            "mod": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["source", "amount"],
+                "additionalProperties": false,
+                "properties": {
+                  "source": { "$ref": "#/$defs/id" },
+                  "amount": { "$ref": "#/$defs/modAmount" }
+                }
+              }
+            },
+            "base": { "$ref": "#/$defs/modBase" }
+          }
+        }
+      ]
+    },
+    "modAmount": {
+      "oneOf": [{ "type": "number", "minimum": -1, "maximum": 1 }, { "$ref": "#/$defs/paramValue" }]
+    },
+    "modBase": {
+      "oneOf": [
+        { "$ref": "#/$defs/constValue" },
+        { "$ref": "#/$defs/beatsValue" },
+        { "$ref": "#/$defs/paramValue" }
+      ]
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "description": "Joins two ports of the same kind. Several edges into one input are summed.",
+        "type": "object",
+        "required": ["from", "to"],
+        "additionalProperties": false,
+        "properties": { "from": { "$ref": "#/$defs/portRef" }, "to": { "$ref": "#/$defs/portRef" } }
+      }
+    },
+    "portRef": {
+      "description": "node:port. Inside a subgraph, sub_in and sub_out are its boundary.",
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9_]{0,63}:[a-z][a-zA-Z0-9_]{0,63}$"
+    },
+    "resource": {
+      "type": "object",
+      "required": ["id", "kind", "default", "userSelectable"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["impulse", "sample", "wavetable"] },
+        "default": {
+          "description": "null, or a relative path that stays inside the plugin bundle.",
+          "type": ["string", "null"],
+          "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$))[^\\\\:]+$"
+        },
+        "userSelectable": { "type": "boolean" }
+      }
+    },
+    "subgraph": {
+      "description": "The inside of an oversample, feedback or voices node, which names it in settings.subgraph.",
+      "type": "object",
+      "required": ["id", "nodes", "edges"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "nodes": { "$ref": "#/$defs/nodes" },
+        "edges": { "$ref": "#/$defs/edges" }
+      }
+    },
+    "stream": {
+      "description": "Analysis data sent to the screen, which subscribes by id.",
+      "type": "object",
+      "required": ["id", "node", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "node": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["spectrum", "meter", "waveform", "correlation", "modValue"] },
+        "size": { "$ref": "#/$defs/positiveInt32", "description": "FFT size. Spectrum streams only." }
+      },
+      "if": { "properties": { "kind": { "const": "spectrum" } } },
+      "then": { "required": ["size"] },
+      "else": { "properties": { "size": false } }
+    },
+    "migration": {
+      "description": "One change to states saved by plugin versions older than before. Applied in order.",
+      "type": "object",
+      "required": ["before"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {
+        "before": { "$ref": "#/$defs/semver" },
+        "rename": {
+          "description": "Old parameter id to new id.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/id" }
+        },
+        "map": {
+          "description": "Maps a value linearly from one range to another, then clamps it.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["from", "to"],
+            "additionalProperties": false,
+            "properties": {
+              "from": { "$ref": "#/$defs/numberPair", "uniqueItems": true },
+              "to": { "$ref": "#/$defs/numberPair" }
+            }
+          }
+        },
+        "remove": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "set": {
+          "description": "Values for parameters the saved state does not have.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "type": ["number", "boolean", "string"] }
+        }
+      }
+    }
+  }
+}

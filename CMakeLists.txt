@@ -1,0 +1,91 @@
+cmake_minimum_required(VERSION 3.25)
+project(React2AP-core VERSION 0.1.0 LANGUAGES C CXX)
+
+option(REACT2AP_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
+set(REACT2AP_SANITIZE "" CACHE STRING "Value for -fsanitize=, e.g. address,undefined")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+include(cmake/dependencies.cmake)
+
+add_library(react2ap_options INTERFACE)
+if(MSVC)
+  target_compile_options(react2ap_options INTERFACE /W4 /utf-8)
+else()
+  target_compile_options(react2ap_options INTERFACE -Wall -Wextra -Wpedantic -Wshadow)
+  if(REACT2AP_SANITIZE)
+    target_compile_options(react2ap_options INTERFACE
+      -fsanitize=${REACT2AP_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_link_options(react2ap_options INTERFACE -fsanitize=${REACT2AP_SANITIZE})
+  endif()
+endif()
+
+add_library(react2ap_engine STATIC
+  src/blocks/registry.cpp
+  src/blocks/allpass/allpass.cpp
+  src/blocks/analyzer/analyzer.cpp
+  src/blocks/comb/comb.cpp
+  src/blocks/bitcrusher/bitcrusher.cpp
+  src/blocks/compressor/compressor.cpp
+  src/blocks/convolution/convolution.cpp
+  src/blocks/correlation/correlation.cpp
+  src/blocks/crossover/crossover.cpp
+  src/blocks/dcBlock/dcBlock.cpp
+  src/blocks/delay/delay.cpp
+  src/blocks/delaySamples/delaySamples.cpp
+  src/blocks/dynamicEq/dynamicEq.cpp
+  src/blocks/eq/eq.cpp
+  src/blocks/feedback/feedback.cpp
+  src/blocks/filter/filter.cpp
+  src/blocks/formantFilter/formantFilter.cpp
+  src/blocks/gain/gain.cpp
+  src/blocks/gate/gate.cpp
+  src/blocks/limiter/limiter.cpp
+  src/blocks/loudness/loudness.cpp
+  src/blocks/meter/meter.cpp
+  src/blocks/mix/mix.cpp
+  src/blocks/oversample/oversample.cpp
+  src/blocks/pan/pan.cpp
+  src/blocks/polarity/polarity.cpp
+  src/blocks/reverb/reverb.cpp
+  src/blocks/saturator/saturator.cpp
+  src/blocks/scope/scope.cpp
+  src/blocks/select/select.cpp
+  src/blocks/stereo/stereo.cpp
+  src/blocks/transient/transient.cpp
+  src/blocks/waveshaper/waveshaper.cpp
+  src/dsp/fft.cpp
+  src/engine/catalog.cpp
+  src/engine/catalog_json.cpp
+  src/engine/engine.cpp
+  src/engine/graph.cpp
+  src/engine/graph_check.cpp
+  src/engine/node_graph.cpp
+  src/engine/node_graph_process.cpp
+  src/engine/parameters.cpp
+  src/platform/background.cpp
+  src/platform/realtime_pool.cpp
+  src/resources/impulse.cpp
+)
+target_include_directories(react2ap_engine PUBLIC src)
+target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
+  react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
+
+# contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
+# changing them; the tests fail while the committed file is out of date.
+add_executable(react2ap_write_catalog tools/write_catalog.cpp)
+target_link_libraries(react2ap_write_catalog PRIVATE react2ap_engine)
+add_custom_target(update-contracts
+  COMMAND react2ap_write_catalog ${PROJECT_SOURCE_DIR}/contracts/blocks.json
+  VERBATIM
+)
+
+if(REACT2AP_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
