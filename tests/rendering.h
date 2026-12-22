@@ -1,0 +1,130 @@
+// Runs graphs and compares sounds in tests.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "doctest/doctest.h"
+#include "engine/engine.h"
+#include "graph_json.h"
+
+namespace react2ap::test {
+
+// Counted by the operator new in engine_test.cpp.
+inline thread_local bool countAllocations = false;
+inline thread_local int allocations = 0;
+
+using Channel = std::vector<float>;
+using Stereo = std::array<Channel, 2>;
+
+struct Event {
+    int time;
+    std::string parameter;
+    double value;
+};
+
+inline std::unique_ptr<Engine> makeEngine(const Document& document) {
+    auto parsed = parseGraph(document.json());
+    for (const auto& e : parsed.errors) MESSAGE(e.code << " " << e.path << " " << e.message);
+    REQUIRE(parsed.graph);
+    std::vector<GraphError> errors;
+    auto engine = Engine::create(std::move(*parsed.graph), errors);
+    REQUIRE(engine);
+    return engine;
+}
+
+inline size_t parameterIndex(const Engine& engine, const std::string& id) {
+    const auto* parameter = engine.graph().findParameter(id);
+    REQUIRE(parameter);
+    return static_cast<size_t>(parameter - engine.graph().parameters.data());
+}
+
+// Processes in place, as many hosts do. The events must be in time order.
+inline Stereo run(Engine& engine, Stereo audio, int bufferSize, const std::vector<Event>& events = {}) {
+    const int length = static_cast<int>(audio[0].size());
+    size_t next = 0;
+    allocations = 0;
+    for (int start = 0; start < length; start += bufferSize) {
+        const int frames = std::min(bufferSize, length - start);
+        std::vector<ParameterEvent> now;
+        for (; next < events.size() && events[next].time < start + frames; ++next)
+            now.push_back({events[next].time - start, parameterIndex(engine, events[next].parameter), events[next].value});
+        const HostInput input{{audio[0].data() + start, audio[1].data() + start}};
+        const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
+        countAllocations = true;
+        engine.process({{&input, 1}, {&output, 1}, now, frames, 120, true});  // Offline: faster than real time.
+        countAllocations = false;
+    }
+    CHECK(allocations == 0);
+    return audio;
+}
+
+inline Stereo render(const Document& document, const Stereo& input, int bufferSize = 512,
+              const std::vector<Event>& events = {}, double sampleRate = 48000) {
+    const auto engine = makeEngine(document);
+    engine->activate(sampleRate, bufferSize);
+    return run(*engine, input, bufferSize, events);
+}
+
+inline Stereo noise(int length) {
+    Stereo out{Channel(static_cast<size_t>(length)), Channel(static_cast<size_t>(length))};
+    uint32_t state = 1;
+    for (auto& channel : out)
+        for (auto& sample : channel) {
+            state = state * 1664525u + 1013904223u;
+            sample = static_cast<float>(static_cast<int32_t>(state)) / 4294967296.0f;
+        }
+    return out;
+}
+
+inline Stereo constant(int length, float left, float right) {
+    return {Channel(static_cast<size_t>(length), left), Channel(static_cast<size_t>(length), right)};
+}
+
+inline Stereo impulse(int length) {
+    auto out = constant(length, 0, 0);
+    out[0][0] = out[1][0] = 1;
+    return out;
+}
+
+inline Stereo delayed(const Stereo& input, int samples) {
+    auto out = input;
+    for (auto& channel : out) {
+        std::rotate(channel.begin(), channel.end() - samples, channel.end());
+        std::fill_n(channel.begin(), samples, 0.0f);
+    }
+    return out;
+}
+
+inline float largestDifference(const Stereo& a, const Stereo& b, size_t from = 0) {
+    float largest = 0;
+    for (size_t c = 0; c < 2; ++c) {
+        REQUIRE(a[c].size() == b[c].size());
+        for (size_t i = from; i < a[c].size(); ++i) {
+            const float difference = std::fabs(a[c][i] - b[c][i]);
+            if (!(difference <= largest)) largest = difference;  // Keeps NaN.
+        }
+    }
+    return largest;
+}
+
+inline float largestStep(const Channel& channel) {
+    float largest = 0;
+    for (size_t i = 1; i < channel.size(); ++i) largest = std::max(largest, std::fabs(channel[i] - channel[i - 1]));
+    return largest;
+}
+
+inline Document chain(const std::string& type, const std::string& settings, const std::string& parameters = "") {
+    Document d;
+    d.parameters = parameters;
+    d.nodes = node("n", type, settings);
+    d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
+    return d;
+}
+
+}  // namespace react2ap::test
