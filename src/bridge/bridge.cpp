@@ -1,7 +1,6 @@
 #include "bridge/bridge.h"
 
 #include <algorithm>
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
