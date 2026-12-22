@@ -1871,3 +1871,42 @@ TEST_CASE("resetting the loudness") {
     watch<LoudnessData>(*engine, constant(96000, 0, 0), {{0, "zero", 0}});
     CHECK(watch<LoudnessData>(*engine, constant(96000, 0, 0), {{0, "zero", 1}}).back().integrated == silentDecibels);
 }
+
+TEST_CASE("a restored state applies at once and without smoothing") {
+    const auto parameters = floatParam("level", "dB", "-60", "0") + "," + floatParam("other", "dB", "-60", "0");
+    const auto engine = makeEngine(chain("gain", R"("db":{"param":"level"})", parameters));
+    engine->activate(48000, 64);
+    run(*engine, constant(640, 1, 1), 64);
+    engine->parameters().restore(std::vector<double>{-20, -30});
+    CHECK(engine->parameters().get(1) == -30);
+    const auto restored = run(*engine, constant(640, 1, 1), 64);
+    CHECK(restored[0][0] == doctest::Approx(0.1));
+    CHECK(restored[0][639] == doctest::Approx(0.1));
+
+    // Also in the middle of a movement, and later changes are smooth again.
+    engine->parameters().set(0, 0);
+    run(*engine, constant(320, 1, 1), 64);
+    engine->parameters().restore(std::vector<double>{-40, -30});
+    CHECK(run(*engine, constant(640, 1, 1), 64)[0][0] == doctest::Approx(0.01));
+    engine->parameters().set(0, 0);
+    CHECK(run(*engine, constant(640, 1, 1), 64)[0][0] < 0.1f);
+}
+
+TEST_CASE("the audio thread never sees half of a restored state") {
+    // Both gains always add up to 0 dB.
+    const auto parameters = floatParam("a", "dB", "-20", "20") + "," + floatParam("b", "dB", "-20", "20");
+    auto d = chain("gain", R"("db":{"param":"a"})", parameters);
+    d.nodes += "," + node("m", "gain", R"("db":{"param":"b"})");
+    d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "m:in") + "," + edge("m:out", "output_main:in");
+    const auto engine = makeEngine(d);
+    engine->parameters().restore(std::vector<double>{0, 0});
+    engine->activate(48000, 16);
+    std::atomic<bool> stop{false};
+    std::thread message([&] {
+        for (int i = 0; !stop; ++i) engine->parameters().restore(std::vector<double>{i % 21 - 10.0, 10.0 - i % 21});
+    });
+    const auto out = run(*engine, constant(160000, 0.5f, 0.5f), 16);
+    stop = true;
+    message.join();
+    CHECK(largestDifference(out, constant(160000, 0.5f, 0.5f)) < 1e-5f);
+}

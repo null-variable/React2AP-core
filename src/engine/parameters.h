@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <span>
 #include <vector>
@@ -27,6 +28,9 @@ public:
     // Any thread. Values that are not finite are ignored.
     void set(size_t index, double value);
     double get(size_t index) const { return tracks[index].shared.load(std::memory_order_relaxed); }
+    // Message thread. Sets every parameter, in the order of the graph. The audio thread takes all of the
+    // values in the same buffer and jumps to them without smoothing.
+    void restore(std::span<const double> values);
     // True when a parameter that changes latency no longer has the value it had at activation.
     bool needsRestart() const;
 
@@ -51,6 +55,7 @@ private:
     struct Track {
         const Parameter* spec = nullptr;
         std::atomic<double> shared{0};
+        double loaded = 0;    // Read from `shared`, but not known to be complete yet.
         double seen = 0;      // The last value taken from `shared`.
         double target = 0;    // Where to go from the next grid point on.
         double goal = 0;      // Where the current ramp ends.
@@ -59,19 +64,23 @@ private:
         int rampTicks = 0;    // 0 for values that jump.
         int ticksLeft = 0;
         bool ramping = false;
+        bool jumps = false;  // Reaches the target at the next grid point.
         std::vector<double> points;
 
         void tick();
         bool isPending() const { return target != goal; }
         // Whether the next grid point starts or ends a movement, or flips a switch.
         bool changesNext() const {
-            return rampTicks == 0 ? isPending() : ramping != (isPending() || ticksLeft > 0);
+            return jumps || rampTicks == 0 ? isPending() || ramping : ramping != (isPending() || ticksLeft > 0);
         }
     };
 
+    void takeShared();
     void applyEvents(int until);
 
     std::deque<Track> tracks;  // Atomics cannot move, which rules out a vector.
+    std::atomic<uint32_t> generation{0};  // Goes up before and after a restore, so odd means unfinished.
+    uint32_t seenGeneration = 0;
     std::span<const ParameterEvent> pendingEvents;
     size_t pointCount = 0;
     int chunkPhase = 0;  // Of the chunk's first sample.
