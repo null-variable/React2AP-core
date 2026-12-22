@@ -46,6 +46,15 @@ void ParameterStore::set(size_t index, double value) {
     track.shared.store(constrainValue(*track.spec, value), std::memory_order_relaxed);
 }
 
+void ParameterStore::restore(std::span<const double> values) {
+    generation.fetch_add(1, std::memory_order_relaxed);
+    // With release, whoever sees one of the values also sees that the generation is odd.
+    for (size_t i = 0; i < tracks.size(); ++i)
+        if (std::isfinite(values[i]))
+            tracks[i].shared.store(constrainValue(*tracks[i].spec, values[i]), std::memory_order_release);
+    generation.fetch_add(1, std::memory_order_release);
+}
+
 bool ParameterStore::needsRestart() const {
     // The audio thread never writes the target of these tracks, so reading it here is safe.
     return std::any_of(tracks.begin(), tracks.end(), [](const Track& track) {
@@ -66,9 +75,10 @@ void ParameterStore::prepare(double sampleRate, int maxFrames) {
             track.rampTicks =
                 std::max(1, static_cast<int>(std::lround(spec.smoothingMs * sampleRate / 1000 / controlInterval)));
         track.ticksLeft = 0;
-        track.ramping = false;
+        track.ramping = track.jumps = false;
         track.points.assign(maxPoints, value);
     }
+    seenGeneration = generation.load(std::memory_order_acquire);
     pendingEvents = {};
     pointCount = 0;
     chunkPhase = nextPhase = 0;
@@ -76,11 +86,22 @@ void ParameterStore::prepare(double sampleRate, int maxFrames) {
 
 void ParameterStore::beginBuffer(std::span<const ParameterEvent> events) {
     pendingEvents = events;
+    takeShared();
+}
+
+void ParameterStore::takeShared() {
+    // During a restore the values stay as they are until the next buffer.
+    const auto before = generation.load(std::memory_order_acquire);
+    if (before % 2 != 0) return;
+    for (auto& track : tracks) track.loaded = track.shared.load(std::memory_order_acquire);
+    if (generation.load(std::memory_order_relaxed) != before) return;
+
+    const bool restored = before != seenGeneration;
+    seenGeneration = before;
     for (auto& track : tracks) {
         if (track.spec->changesLatency) continue;  // Keeps its value until the next activation.
-        const double value = track.shared.load(std::memory_order_relaxed);
-        if (value == track.seen) continue;
-        track.seen = track.target = value;
+        if (restored) track.jumps = true;
+        if (track.loaded != track.seen) track.seen = track.target = track.loaded;
     }
 }
 
@@ -136,8 +157,11 @@ void ParameterStore::applyEvents(int until) {
 // Moves to the next grid point.
 void ParameterStore::Track::tick() {
     from = to;
-    if (rampTicks == 0) {
+    if (jumps || rampTicks == 0) {
         goal = from = to = target;
+        position = toRampDomain(*spec, target);
+        ticksLeft = 0;
+        ramping = jumps = false;
         return;
     }
     if (isPending()) {
