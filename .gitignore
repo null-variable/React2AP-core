@@ -1,0 +1,5 @@
+/build/
+/.cache/
+/.codegraph/
+/.gjc/
+.DS_Store
