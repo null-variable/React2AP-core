@@ -36,9 +36,9 @@ public:
         std::ofstream(path / "Contents" / "Resources" / "graph.json", std::ios::binary) << graphJson;
 
         module = VST3::Hosting::Module::create(path.string(), error);
-        // For the reason given at loadFlags.
-        static std::vector<VST3::Hosting::Module::Ptr> kept;
-        if (module && (loadFlags & RTLD_NODELETE) != 0) kept.push_back(module);
+        // Keeps the library in memory where loadFlags say so, while the module still ends in time.
+        if (module && (loadFlags & RTLD_NODELETE) != 0)
+            REQUIRE(dlopen((path / fs::relative(REACT2AP_VST3_BINARY, built)).c_str(), loadFlags));
     }
 
     ~Bundle() {
