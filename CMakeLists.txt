@@ -66,14 +66,18 @@ add_library(react2ap_engine STATIC
   src/engine/engine.cpp
   src/engine/graph.cpp
   src/engine/graph_check.cpp
+  src/engine/json.cpp
   src/engine/node_graph.cpp
   src/engine/node_graph_process.cpp
   src/engine/parameters.cpp
+  src/engine/semver.cpp
+  src/engine/state.cpp
   src/platform/background.cpp
   src/platform/realtime_pool.cpp
   src/resources/impulse.cpp
 )
 target_include_directories(react2ap_engine PUBLIC src)
+target_compile_definitions(react2ap_engine PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
   react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
 
