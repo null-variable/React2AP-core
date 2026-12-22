@@ -3,6 +3,7 @@ add_executable(react2ap_tests
   block_checks_test.cpp
   catalog_test.cpp
   checksum_test.cpp
+  clap_test.cpp
   engine_test.cpp
   filter_design_test.cpp
   graph_test.cpp
@@ -13,10 +14,12 @@ add_executable(react2ap_tests
   session_test.cpp
   state_test.cpp
 )
-target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_doctest)
+target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_clap_headers react2ap_doctest ${CMAKE_DL_LIBS})
+add_dependencies(react2ap_tests react2ap_clap)
 target_include_directories(react2ap_tests PRIVATE .)
 target_compile_definitions(react2ap_tests PRIVATE
   REACT2AP_CONTRACTS_DIR="${PROJECT_SOURCE_DIR}/contracts"
+  REACT2AP_CLAP_BINARY="$<TARGET_FILE:react2ap_clap>"
   REACT2AP_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 add_test(NAME react2ap_tests COMMAND react2ap_tests)
 
