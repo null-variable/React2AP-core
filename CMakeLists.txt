@@ -91,13 +91,17 @@ target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
   react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
 
 # The messages between the plugin's screen and the engine.
-add_library(react2ap_bridge STATIC src/bridge/bridge.cpp src/bridge/message.cpp)
+add_library(react2ap_bridge STATIC src/bridge/bridge.cpp src/bridge/message.cpp src/bridge/screen.cpp)
 target_compile_definitions(react2ap_bridge PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_bridge PUBLIC react2ap_engine react2ap_choc)
 
 add_library(react2ap_plugin STATIC src/formats/clap_plugin.cpp)
 target_link_libraries(react2ap_plugin PUBLIC
   react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_choc clap-wrapper-extensions)
+if(APPLE)
+  target_sources(react2ap_plugin PRIVATE src/platform/web_screen_mac.mm)
+  target_link_libraries(react2ap_plugin PUBLIC "-framework AppKit" "-framework WebKit")
+endif()
 
 # The plugin binary, the same for every plugin. The build tool adds graph.json and the screen to it.
 add_library(react2ap_clap MODULE src/formats/clap_entry.cpp)

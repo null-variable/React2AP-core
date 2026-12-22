@@ -1,0 +1,146 @@
+// Opens the window of the built plugin with a real page in it. Built without ARC.
+#import <AppKit/AppKit.h>
+
+#include <fstream>
+#include <string>
+
+#include "clap_host.h"
+#include "doctest/doctest.h"
+
+using namespace react2ap;
+using namespace react2ap::test;
+
+namespace {
+
+// Reports what it saw as the saved screen data, where the test can read it.
+constexpr const char* page = R"(<!doctype html><script src="app.js"></script>)";
+constexpr const char* script = R"js(
+const say = message => window.__react2ap.send(JSON.stringify({ v: 1, ...message }));
+let framed = false, started = false;
+window.addEventListener('message', () => { framed = true; });
+window.__react2ap.receive = async text => {
+  const message = JSON.parse(text);
+  if (message.t !== 'hello' || started) return;
+  started = true;
+  say({ t: 'param.set', id: 'level', value: -30 });
+  const missing = await fetch('missing.json').then(r => !r.ok, () => true);
+  const outside = await fetch('/%2e%2e/graph.json').then(r => !r.ok, () => true);
+  const frame = document.createElement('iframe');
+  frame.src = "data:text/html,<script>parent.postMessage('loaded', '*')<\/script>";
+  document.documentElement.append(frame);
+  await new Promise(done => setTimeout(done, 300));
+  say({ t: 'ui.set', data: { report: ['done', missing, outside, framed, 'é\u2028"', innerWidth].join('|') } });
+};
+say({ t: 'ready', protocol: '1.0', sdk: '1.0.0' });
+)js";
+
+struct Window {
+    explicit Window(Host& newHost) : host(newHost), gui(host.extension<clap_plugin_gui_t>(CLAP_EXT_GUI)) {
+        [NSApplication sharedApplication];
+        const auto ui = host.folder / "Contents" / "Resources" / "ui";
+        fs::create_directories(ui);
+        std::ofstream(ui / "index.html", std::ios::binary) << page;
+        std::ofstream(ui / "app.js", std::ios::binary) << script;
+        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 400)
+                                             styleMask:NSWindowStyleMaskTitled
+                                               backing:NSBackingStoreBuffered
+                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+    }
+    ~Window() {
+        gui->destroy(host.plugin);
+        [window close];
+        [window release];
+    }
+
+    bool open() {
+        clap_window_t parent{};
+        parent.api = CLAP_WINDOW_API_COCOA;
+        parent.cocoa = window.contentView;
+        return gui->create(host.plugin, CLAP_WINDOW_API_COCOA, false) && gui->set_parent(host.plugin, &parent) &&
+               gui->show(host.plugin);
+    }
+
+    // Runs the main loop until the page has reported, for 30 seconds at most.
+    std::string report() const {
+        for (int i = 0; i < 3000; ++i) {
+            @autoreleasepool {
+                [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+            }
+            const auto saved = host.save();
+            if (saved.find("done|") != std::string::npos) return saved;
+        }
+        return "";
+    }
+
+    Host& host;
+    const clap_plugin_gui_t* gui;
+    NSWindow* window;
+};
+
+}  // namespace
+
+TEST_CASE("a page in the plugin's window reaches the engine") {
+    @autoreleasepool {
+        Host host(leveled().json());
+        Window window(host);
+        REQUIRE(window.open());
+        CHECK(!window.open());  // Only one at a time.
+        CHECK(window.window.contentView.subviews.count == 1);
+
+        // Neither a missing file nor one outside the folder was read, and the frame did not load.
+        const auto saved = window.report();
+        CAPTURE(saved);
+        CHECK(saved.find("done|true|true|false|") != std::string::npos);
+        CHECK(saved.find("|640") != std::string::npos);
+        CHECK(host.value("level") == doctest::Approx(0.5));
+
+        window.gui->destroy(host.plugin);
+        CHECK(window.window.contentView.subviews.count == 0);
+        CHECK(window.open());
+    }
+}
+
+TEST_CASE("the plugin's window keeps to the sizes of the graph") {
+    @autoreleasepool {
+        Host host(replaceAll(leveled().json(), R"("aspectRatio":null)", R"("aspectRatio":[16,10])"));
+        Window window(host);
+        const auto* gui = window.gui;
+        CHECK(!gui->is_api_supported(host.plugin, CLAP_WINDOW_API_COCOA, true));
+        CHECK(!gui->is_api_supported(host.plugin, CLAP_WINDOW_API_X11, false));
+        REQUIRE(window.open());
+
+        uint32_t width = 0, height = 0;
+        REQUIRE(gui->get_size(host.plugin, &width, &height));
+        CHECK(width == 640);
+        CHECK(height == 400);
+        CHECK(gui->can_resize(host.plugin));
+        clap_gui_resize_hints_t hints{};
+        REQUIRE(gui->get_resize_hints(host.plugin, &hints));
+        CHECK(hints.preserve_aspect_ratio);
+        CHECK(hints.aspect_ratio_width == 16000);
+        CHECK(hints.aspect_ratio_height == 10000);
+
+        width = 1600;
+        height = 2000;
+        REQUIRE(gui->adjust_size(host.plugin, &width, &height));
+        CHECK(width == 1600);
+        CHECK(height == 1000);
+        CHECK(gui->set_size(host.plugin, width, height));
+        CHECK(NSEqualSizes(window.window.contentView.subviews.firstObject.frame.size, NSMakeSize(1600, 1000)));
+        CHECK(!gui->set_size(host.plugin, 1600, 2000));
+
+        // Opens again at the size it had.
+        gui->destroy(host.plugin);
+        REQUIRE(window.open());
+        REQUIRE(gui->get_size(host.plugin, &width, &height));
+        CHECK(width == 1600);
+    }
+}
+
+TEST_CASE("a plugin without a screen offers no window") {
+    Host host(replaceAll(leveled().json(), R"("ui":{"width":640,"height":400,"resizable":true,"aspectRatio":null})", R"("ui":null)"));
+    REQUIRE(host.plugin);
+    CHECK(host.logged.empty());
+    CHECK(!host.plugin->get_extension(host.plugin, CLAP_EXT_GUI));
+}

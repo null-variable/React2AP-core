@@ -7,6 +7,7 @@
 
 #include "clap_host.h"
 #include "doctest/doctest.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -14,6 +15,9 @@
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
+#if defined(__APPLE__)
+#include "test_view.h"
+#endif
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -214,5 +218,31 @@ TEST_CASE("vst3 latency") {
     CHECK(expected > 0);
     CHECK(vst3.processor->getLatencySamples() == expected);
 }
+
+#if defined(__APPLE__)
+TEST_CASE("the vst3 view shows the plugin's screen") {
+    const TestView parent;
+    Vst3Host host(leveled().json());
+    for (const bool again : {false, true}) {  // Opens again at the size it had.
+        auto view = Steinberg::owned(host.controller->createView(Vst::ViewType::kEditor));
+        REQUIRE(view);
+        CHECK(view->isPlatformTypeSupported(Steinberg::kPlatformTypeNSView) == kResultOk);
+        Steinberg::ViewRect size;
+        REQUIRE(view->getSize(&size) == kResultOk);
+        CHECK(size.getWidth() == (again ? 800 : 640));
+        CHECK(size.getHeight() == (again ? 500 : 400));
+        CHECK(view->canResize() == kResultOk);
+        REQUIRE(view->attached(parent.handle(), Steinberg::kPlatformTypeNSView) == kResultOk);
+        REQUIRE(parent.children() == 1);
+        size = {0, 0, 800, 500};
+        CHECK(view->onSize(&size) == kResultOk);
+        CHECK(parent.childWidth() == 800);
+        CHECK(parent.childHeight() == 500);
+        CHECK(view->removed() == kResultOk);
+        view = nullptr;
+        CHECK(parent.children() == 0);
+    }
+}
+#endif
 
 TEST_CASE("a vst3 bundle without a readable graph does not load") { CHECK(!Bundle("not json").module); }

@@ -193,6 +193,7 @@ public:
     std::vector<std::pair<uint16_t, clap_id>> sentEvents;    // Types and parameters.
     std::vector<double> sentValues;                          // Of the value events.
     std::string logged;
+    fs::path folder;  // The plugin's bundle.
 
 private:
     clap_output_events_t outputEvents() {
@@ -212,7 +213,6 @@ private:
                 }};
     }
 
-    fs::path folder;
     void* library = nullptr;
     const clap_plugin_entry_t* entry = nullptr;
     clap_host_t host{};

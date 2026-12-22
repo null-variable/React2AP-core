@@ -6,5 +6,8 @@
 	<true/>
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!-- The system's web view does not start without it, even for files of the plugin. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
 </dict>
 </plist>

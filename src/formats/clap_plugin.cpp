@@ -17,6 +17,9 @@
 #include "engine/parameter_text.h"
 #include "engine/session.h"
 #include "formats/edit_queue.h"
+#if defined(__APPLE__)
+#include "platform/web_screen.h"
+#endif
 
 namespace react2ap {
 namespace {
@@ -64,7 +67,7 @@ public:
             if (self(p).engine) self(p).engine->reset();
         };
         plugin.process = [](const clap_plugin_t* p, const clap_process_t* data) { return self(p).process(*data); };
-        plugin.get_extension = [](const clap_plugin_t*, const char* id) { return extension(id); };
+        plugin.get_extension = [](const clap_plugin_t* p, const char* id) { return self(p).extension(id); };
         plugin.on_main_thread = [](const clap_plugin_t* p) {
             guarded([&] {
                 if (self(p).session) self(p).session->update();
@@ -76,6 +79,9 @@ public:
 
     ~ClapPlugin() {
         hostParams = nullptr;  // The bridge ends open edits, but the host must not be called any more.
+#if defined(__APPLE__)
+        destroyWindow(&plugin);
+#endif
     }
 
     const clap_plugin_t* interface() const { return &plugin; }
@@ -316,7 +322,7 @@ private:
 
     // ---- Extensions
 
-    static const void* extension(std::string_view id) {
+    const void* extension(std::string_view id) const {
         static constexpr clap_plugin_params_t params{countParameters, parameterInfo, parameterValue,
                                                      parameterText,   parseParameter, flush};
         static constexpr clap_plugin_audio_ports_t audioPorts{countPorts, portInfo};
@@ -336,8 +342,109 @@ private:
         if (id == CLAP_EXT_TAIL) return &tail;
         if (id == CLAP_EXT_RENDER) return &render;
         if (id == screenExtension) return &screenCalls;
+#if defined(__APPLE__)
+        static constexpr clap_plugin_gui_t gui{
+            isWindowSupported,
+            [](const clap_plugin_t*, const char** api, bool* isFloating) {
+                *api = CLAP_WINDOW_API_COCOA;
+                *isFloating = false;
+                return true;
+            },
+            createWindow,
+            destroyWindow,
+            [](const clap_plugin_t*, double) { return false; },  // The system scales.
+            windowSize,
+            [](const clap_plugin_t* p) { return self(p).ui().resizable; },
+            resizeHints,
+            adjustWindow,
+            resizeWindow,
+            [](const clap_plugin_t* p, const clap_window_t* parent) {
+                return self(p).web && std::string_view(parent->api) == CLAP_WINDOW_API_COCOA && self(p).web->setParent(parent->cocoa);
+            },
+            [](const clap_plugin_t*, const clap_window_t*) { return false; },
+            [](const clap_plugin_t*, const char*) {},
+            [](const clap_plugin_t* p) { return showWindow(p, true); },
+            [](const clap_plugin_t* p) { return showWindow(p, false); }};
+        if (id == CLAP_EXT_GUI && engine && engine->graph().plugin.ui) return &gui;
+#endif
         return nullptr;
     }
+
+#if defined(__APPLE__)
+    // Only for a plugin that has a screen, as the others do not offer the extension.
+    const UiInfo& ui() const { return *engine->graph().plugin.ui; }
+
+    static bool isWindowSupported(const clap_plugin_t*, const char* api, bool isFloating) {
+        return !isFloating && api && std::string_view(api) == CLAP_WINDOW_API_COCOA;
+    }
+
+    static bool createWindow(const clap_plugin_t* p, const char* api, bool isFloating) {
+        auto& me = self(p);
+        if (!isWindowSupported(p, api, isFloating) || me.web) return false;
+        // Opens again at the size it had.
+        if (me.windowSize_ == ScreenSize{}) me.windowSize_ = {static_cast<uint32_t>(me.ui().width), static_cast<uint32_t>(me.ui().height)};
+        me.windowSize_ = fitScreen(me.ui(), me.windowSize_);
+        return guarded([&] {
+            me.web = WebScreen::create(me.bundle.resources / "ui", me.windowSize_,
+                                       {[p](std::string_view text) { receiveFromScreen(p, text.data(), text.size()); },
+                                        [p](double seconds) { updateScreen(p, seconds); }});
+            if (me.web && openScreen(p, me.web.get(), [](void* context, const char* text, size_t size) {
+                    static_cast<WebScreen*>(context)->send({text, size});
+                }))
+                return true;
+            me.web.reset();
+            return false;
+        });
+    }
+
+    static void destroyWindow(const clap_plugin_t* p) {
+        auto& me = self(p);
+        if (!me.web) return;
+        closeScreen(p);
+        me.web.reset();
+    }
+
+    static bool windowSize(const clap_plugin_t* p, uint32_t* width, uint32_t* height) {
+        if (!self(p).web) return false;
+        *width = self(p).windowSize_.width;
+        *height = self(p).windowSize_.height;
+        return true;
+    }
+
+    static bool resizeHints(const clap_plugin_t* p, clap_gui_resize_hints_t* hints) {
+        const auto& info = self(p).ui();
+        *hints = {info.resizable, info.resizable, info.aspectRatio.has_value(), 1, 1};
+        if (info.aspectRatio) {
+            constexpr double precision = 10000;
+            const double width = (*info.aspectRatio)[0] / (*info.aspectRatio)[1] * precision;
+            hints->aspect_ratio_width = static_cast<uint32_t>(std::clamp(std::round(width), 1.0, 4e9));
+            hints->aspect_ratio_height = static_cast<uint32_t>(precision);
+        }
+        return true;
+    }
+
+    static bool adjustWindow(const clap_plugin_t* p, uint32_t* width, uint32_t* height) {
+        const auto size = fitScreen(self(p).ui(), {*width, *height});
+        *width = size.width;
+        *height = size.height;
+        return true;
+    }
+
+    // Some hosts pass on sizes they did not have adjusted. The screen then takes the closest one.
+    static bool resizeWindow(const clap_plugin_t* p, uint32_t width, uint32_t height) {
+        auto& me = self(p);
+        if (!me.web) return false;
+        me.windowSize_ = fitScreen(me.ui(), {width, height});
+        me.web->setSize(me.windowSize_);
+        return me.windowSize_ == ScreenSize{width, height};
+    }
+
+    static bool showWindow(const clap_plugin_t* p, bool visible) {
+        if (!self(p).web) return false;
+        self(p).web->setVisible(visible);
+        return true;
+    }
+#endif
 
     static bool openScreen(const clap_plugin_t* p, void* context, void(CLAP_ABI* send)(void*, const char*, size_t)) {
         auto& me = self(p);
@@ -546,6 +653,10 @@ private:
     EditQueue edits;
     void* screen = nullptr;
     void(CLAP_ABI* sendToScreen)(void* context, const char* text, size_t size) = nullptr;  // Null without a screen.
+#if defined(__APPLE__)
+    std::unique_ptr<WebScreen> web;  // Only while the window is open.
+    ScreenSize windowSize_;
+#endif
     std::optional<Bridge> bridge;  // Last, because it uses the members above until its end.
 };
 

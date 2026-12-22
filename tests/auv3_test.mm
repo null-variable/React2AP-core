@@ -1,5 +1,6 @@
 // Creates the audio unit of the extension in this process, from the same objects as the extension.
 #import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 
 #include <algorithm>
@@ -134,6 +135,35 @@ TEST_CASE("the auv3 plugin sounds like the clap plugin") {
     const auto latency = clap.extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY)->get(clap.plugin);
     CHECK(latency > 0);
     CHECK(au.unit.latency * 48000 == doctest::Approx(latency));
+}
+
+TEST_CASE("the auv3 view shows the plugin's screen") {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        Auv3Host au;
+        CHECK(au.unit.providesUserInterface);
+        CHECK(NSEqualSizes(au.controller.preferredContentSize, NSMakeSize(640, 400)));
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 500)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        NSView* view = au.controller.view;
+        for (int i = 0; i < 2; ++i) {  // It can open again.
+            [window.contentView addSubview:view];
+            // The view controller opens the screen from the main queue.
+            for (int tries = 0; tries < 500 && view.subviews.count == 0; ++tries)
+                [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+            REQUIRE(view.subviews.count == 1);
+            view.frame = NSMakeRect(0, 0, 800, 500);
+            view.needsLayout = YES;
+            [view layoutSubtreeIfNeeded];
+            CHECK(NSEqualSizes(view.subviews.firstObject.frame.size, NSMakeSize(800, 500)));
+            [view removeFromSuperview];
+            CHECK(view.subviews.count == 0);
+        }
+        [window close];
+    }
 }
 
 TEST_CASE("auv3 and clap read each other's state") {

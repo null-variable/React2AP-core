@@ -29,6 +29,7 @@ add_executable(react2ap_tests
   impulse_test.cpp
   parameter_text_test.cpp
   partitioned_convolver_test.cpp
+  screen_test.cpp
   session_test.cpp
   state_test.cpp
   vst3_test.cpp
@@ -37,8 +38,8 @@ target_link_libraries(react2ap_tests PRIVATE react2ap_bridge react2ap_engine rea
   react2ap_vst3_hosting ${CMAKE_DL_LIBS})
 add_dependencies(react2ap_tests react2ap_clap react2ap_vst3)
 if(APPLE)
-  target_sources(react2ap_tests PRIVATE auv2_test.cpp)
-  target_link_libraries(react2ap_tests PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+  target_sources(react2ap_tests PRIVATE auv2_test.mm test_view.mm web_screen_test.mm)
+  target_link_libraries(react2ap_tests PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework CoreFoundation")
   add_dependencies(react2ap_tests react2ap_auv2)
   target_compile_definitions(react2ap_tests PRIVATE REACT2AP_AUV2_BINARY="$<TARGET_FILE:react2ap_auv2>")
 

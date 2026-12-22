@@ -1,10 +1,13 @@
-// Loads the built bundle and drives it through AudioToolbox, as hosts do.
+// Loads the built bundle and drives it through AudioToolbox, as hosts do. Built without ARC.
+#import <AppKit/AppKit.h>
+#import <AudioUnit/AUCocoaUIView.h>
 #include <AudioToolbox/AudioToolbox.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "clap_host.h"
@@ -127,6 +130,26 @@ public:
         return result;
     }
 
+    void close() { AudioComponentInstanceDispose(std::exchange(unit, nullptr)); }
+
+    // The class that makes the view.
+    std::string viewFactory() const {
+        AudioUnitCocoaViewInfo info{};
+        UInt32 size = sizeof info;
+        REQUIRE(AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &info, &size) == noErr);
+        NSURL* bundle = [static_cast<NSURL*>(info.mCocoaAUViewBundleLocation) autorelease];
+        NSString* name = [static_cast<NSString*>(info.mCocoaAUViewClass[0]) autorelease];
+        CHECK(fs::equivalent(bundle.path.UTF8String, folder / "React2AP.component"));
+        return name.UTF8String;
+    }
+
+    NSView* makeView() const {
+        const Class factory = NSClassFromString(@(viewFactory().c_str()));
+        REQUIRE([factory conformsToProtocol:@protocol(AUCocoaUIBase)]);
+        id<AUCocoaUIBase> maker = [[[factory alloc] init] autorelease];
+        return [maker uiViewForAudioUnit:unit withSize:NSMakeSize(1, 1)];
+    }
+
     AudioUnit unit = nullptr;
     OSStatus opened = noErr;
 
@@ -188,6 +211,61 @@ TEST_CASE("auv2 latency") {
     const auto expected = clap.extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY)->get(clap.plugin);
     CHECK(expected > 0);
     CHECK(seconds * 48000 == doctest::Approx(expected));
+}
+
+TEST_CASE("the auv2 view shows the plugin's screen") {
+    [NSApplication sharedApplication];
+    AuHost au(leveled().json());
+    REQUIRE(au.opened == noErr);
+    NSView* view = nil;
+    @autoreleasepool {
+        view = [au.makeView() retain];
+        REQUIRE(view);
+        CHECK(NSEqualSizes(view.frame.size, NSMakeSize(640, 400)));
+        REQUIRE(view.subviews.count == 1);
+        [view setFrame:NSMakeRect(0, 0, 800, 500)];
+        CHECK(NSEqualSizes(view.subviews.firstObject.frame.size, NSMakeSize(800, 500)));
+    }
+
+    SUBCASE("until it leaves its window") {
+        @autoreleasepool {
+            NSWindow* window = [[[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 500)
+                                                            styleMask:NSWindowStyleMaskTitled
+                                                              backing:NSBackingStoreBuffered
+                                                                defer:NO] autorelease];
+            window.releasedWhenClosed = NO;
+            [window.contentView addSubview:view];
+            CHECK(view.subviews.count == 1);
+            [view removeFromSuperview];
+            CHECK(view.subviews.count == 0);
+            // Another one can open after it.
+            CHECK(au.makeView().subviews.count == 1);
+        }
+        [view release];
+    }
+    SUBCASE("until the host releases it") {
+        [view release];
+        @autoreleasepool {
+            CHECK(au.makeView().subviews.count == 1);
+        }
+    }
+    SUBCASE("until the audio unit closes") {
+        au.close();
+        CHECK(view.subviews.count == 0);
+        [view setFrame:NSMakeRect(0, 0, 640, 400)];
+        [view release];
+    }
+}
+
+TEST_CASE("two auv2 plugins have view classes of their own") {
+    @autoreleasepool {
+        AuHost one(leveled().json()), other(leveled().json());
+        REQUIRE(one.opened == noErr);
+        REQUIRE(other.opened == noErr);
+        CHECK(one.viewFactory() != other.viewFactory());
+        CHECK(one.makeView().subviews.count == 1);
+        CHECK(other.makeView().subviews.count == 1);
+    }
 }
 
 TEST_CASE("an auv2 bundle without a readable graph does not open") { CHECK(AuHost("not json").opened != noErr); }
