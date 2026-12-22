@@ -34,15 +34,20 @@ std::shared_ptr<const ResourceFile> readFile(const std::filesystem::path& path) 
 
 }  // namespace
 
-Session::Session(Engine& newEngine, std::filesystem::path bundleFolder)
+Session::Session(Engine& newEngine, std::filesystem::path bundleFolder, std::function<void()> onLoaded)
     : engine(newEngine), bundle(std::move(bundleFolder)), slots(engine.graph().resources.size()),
-      task([this] { load(); }) {
+      notify(std::move(onLoaded)), task([this] {
+          load();
+          hasLoaded = true;
+          if (notify) notify();
+      }) {
     state.resources.resize(slots.size());
     for (size_t i = 0; i < slots.size(); ++i) useResource(i);
 }
 
 bool Session::update() {
-    if (!running || !task.done()) return false;
+    if (!running || !hasLoaded.exchange(false)) return false;
+    task.wait();  // Only for the last instructions of the task.
     finish();
     startNext();
     return true;
