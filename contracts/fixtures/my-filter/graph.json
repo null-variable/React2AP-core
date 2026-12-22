@@ -1,0 +1,53 @@
+{
+  "irVersion": "1.0",
+  "plugin": {
+    "id": "com.vendor.myfilter",
+    "name": "My Filter",
+    "vendor": "Vendor",
+    "version": "1.0.0",
+    "kind": "effect",
+    "sdkVersion": "1.0.0",
+    "formats": {
+      "clap": { "id": "com.vendor.myfilter" },
+      "vst3": { "classId": "7B289353544C56E9BFDF9C160A2BDA5A" },
+      "au": { "type": "aufx", "subtype": "Mfl1", "manufacturer": "Vndr" }
+    },
+    "ui": { "width": 640, "height": 400, "resizable": true, "aspectRatio": null }
+  },
+  "buses": [
+    { "id": "main", "direction": "in", "kind": "audio", "channels": 2, "main": true },
+    { "id": "main", "direction": "out", "kind": "audio", "channels": 2, "main": true }
+  ],
+  "parameters": [
+    { "id": "bypass", "hostId": 1573592237, "type": "bool", "name": "Bypass", "group": null,
+      "default": false, "automatable": true, "flags": ["bypass"] },
+    { "id": "frequency", "hostId": 800267265, "type": "float", "name": "Frequency", "group": null,
+      "unit": "Hz", "min": 20, "max": 20000, "default": 1000, "scale": { "kind": "log" },
+      "step": null, "smoothingMs": 20, "automatable": true, "flags": [] },
+    { "id": "output", "hostId": 2041138948, "type": "float", "name": "Output", "group": null,
+      "unit": "dB", "min": -24, "max": 12, "default": 0, "scale": { "kind": "linear" },
+      "step": null, "smoothingMs": 20, "automatable": true, "flags": [] }
+  ],
+  "graph": {
+    "nodes": [
+      { "id": "input_main", "type": "busIn", "version": 1, "bypass": null, "settings": { "bus": { "const": "main" } } },
+      { "id": "filter_1", "type": "filter", "version": 1, "bypass": null,
+        "settings": { "type": { "const": "lowpass" }, "frequency": { "param": "frequency" } } },
+      { "id": "gain_1", "type": "gain", "version": 1, "bypass": null, "settings": { "db": { "param": "output" } } },
+      { "id": "spectrum", "type": "analyzer", "version": 1, "bypass": null, "settings": { "fftSize": { "const": 2048 } } },
+      { "id": "output_main", "type": "busOut", "version": 1, "bypass": null, "settings": { "bus": { "const": "main" } } }
+    ],
+    "edges": [
+      { "from": "input_main:out", "to": "filter_1:in" },
+      { "from": "filter_1:out", "to": "gain_1:in" },
+      { "from": "gain_1:out", "to": "spectrum:in" },
+      { "from": "spectrum:out", "to": "output_main:in" }
+    ],
+    "resources": []
+  },
+  "subgraphs": [],
+  "streams": [
+    { "id": "spectrum", "node": "spectrum", "kind": "spectrum", "size": 2048 }
+  ],
+  "migrations": []
+}
