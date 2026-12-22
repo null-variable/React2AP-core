@@ -1,0 +1,309 @@
+#include "engine/graph_check.h"
+
+#include <algorithm>
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "engine/catalog.h"
+
+namespace react2ap {
+namespace {
+
+constexpr int maxSubgraphDepth = 4;
+
+// The feedback loop runs in 32-sample steps. The lowest supported sample rate makes 32 samples last
+// longest, so a delay that is long enough there is long enough everywhere.
+constexpr double feedbackStepSamples = 32;
+constexpr double lowestSampleRate = 44100;
+
+std::string indexPath(const std::string& path, size_t index) { return path + "[" + std::to_string(index) + "]"; }
+
+const ConstValue* findConst(const Node& node, std::string_view name) {
+    const auto found = node.settings.find(name);
+    return found == node.settings.end() ? nullptr : std::get_if<ConstValue>(&found->second);
+}
+
+std::string constString(const Node& node, std::string_view name) {
+    const auto* value = findConst(node, name);
+    return value ? std::get<std::string>(*value) : std::string();
+}
+
+bool usesSubgraph(const Node& node) { return node.type == "oversample" || node.type == "feedback"; }
+
+class Checker {
+public:
+    Checker(const Graph& g, std::vector<GraphError>& e) : graph(g), errors(e) {}
+
+    void run() {
+        checkScope(graph.nodes, graph.edges, "graph", false);
+        for (size_t i = 0; i < graph.subgraphs.size(); ++i)
+            checkScope(graph.subgraphs[i].nodes, graph.subgraphs[i].edges, indexPath("subgraphs", i), true);
+        checkNesting();
+        checkFeedback(graph.nodes, "graph");
+        for (size_t i = 0; i < graph.subgraphs.size(); ++i)
+            checkFeedback(graph.subgraphs[i].nodes, indexPath("subgraphs", i));
+        checkStreams();
+    }
+
+private:
+    const Graph& graph;
+    std::vector<GraphError>& errors;
+
+    void fail(const char* code, std::string path, std::string message) {
+        errors.push_back({code, std::move(path), std::move(message)});
+    }
+
+    // ---- Ports and cycles
+
+    using NodeMap = std::unordered_map<std::string, const Node*>;
+
+    std::optional<PortKind> findPortKind(const NodeMap& nodes, const PortRef& ref, bool isInput, bool inSubgraph) const {
+        if (inSubgraph && ref.node == "sub_in" && !isInput) {
+            if (ref.port == "out") return PortKind::audio;
+            if (ref.port == "midiOut") return PortKind::midi;
+            return {};
+        }
+        if (inSubgraph && ref.node == "sub_out" && isInput) {
+            if (ref.port == "in") return PortKind::audio;
+            return {};
+        }
+
+        const auto found = nodes.find(ref.node);
+        if (found == nodes.end()) return {};
+        const auto& node = *found->second;
+        const auto& block = *findBlock(node.type);
+        const auto* port = block.findPort(ref.port, isInput);
+        if (!port) return {};
+
+        if (port->minCount > 0) {
+            const auto* count = findConst(node, block.countSetting);
+            if (!count) count = &*block.findSetting(block.countSetting)->defaultValue;
+            if (port->minCount > std::get<double>(*count)) return {};
+        }
+        // A bus node only has the port that matches its bus.
+        if (node.type == "busIn" || node.type == "busOut") {
+            const auto* bus = graph.findBus(constString(node, "bus"), node.type == "busIn");
+            if (!bus || bus->kind != port->kind) return {};
+        }
+        return port->kind;
+    }
+
+    void checkScope(const std::vector<Node>& nodes, const std::vector<Edge>& edges, const std::string& path,
+                    bool inSubgraph) {
+        NodeMap byId;
+        for (const auto& node : nodes) byId.emplace(node.id, &node);
+
+        for (size_t i = 0; i < edges.size(); ++i) {
+            const auto at = indexPath(path + ".edges", i);
+            const auto from = findPortKind(byId, edges[i].from, false, inSubgraph);
+            const auto to = findPortKind(byId, edges[i].to, true, inSubgraph);
+            if (!from) fail("E_PORT", at + ".from", "No such output: " + edges[i].from.node + ":" + edges[i].from.port);
+            if (!to) fail("E_PORT", at + ".to", "No such input: " + edges[i].to.node + ":" + edges[i].to.port);
+            if (from && to && *from != *to) fail("E_PORT", at, "Audio and MIDI ports cannot be connected");
+        }
+        if (hasCycle(nodes, edges)) fail("E_CYCLE", path + ".edges", "Loops are only possible with a feedback node");
+    }
+
+    // Removes nodes without unprocessed inputs until none are left. A loop never runs out of inputs.
+    static bool hasCycle(const std::vector<Node>& nodes, const std::vector<Edge>& edges) {
+        std::unordered_map<std::string, int> inputs;
+        std::unordered_map<std::string, std::vector<std::string>> targets;
+        for (const auto& node : nodes) inputs[node.id] = 0;
+        for (const auto& edge : edges) {
+            if (!inputs.contains(edge.from.node) || !inputs.contains(edge.to.node)) continue;
+            ++inputs[edge.to.node];
+            targets[edge.from.node].push_back(edge.to.node);
+        }
+        std::vector<std::string> ready;
+        for (const auto& [id, count] : inputs)
+            if (count == 0) ready.push_back(id);
+        size_t done = 0;
+        while (!ready.empty()) {
+            const auto id = std::move(ready.back());
+            ready.pop_back();
+            ++done;
+            for (const auto& target : targets[id])
+                if (--inputs[target] == 0) ready.push_back(target);
+        }
+        return done != nodes.size();
+    }
+
+    // ---- Subgraphs
+
+    struct Size {
+        int depth = 0;
+        size_t nodes = 0;  // With every nested subgraph copied into place.
+    };
+
+    void checkNesting() {
+        std::unordered_map<std::string, Size> known;
+        std::unordered_set<std::string> open;
+        bool recursive = false;
+
+        const std::function<Size(const std::vector<Node>&, const std::string&)> measure =
+            [&](const std::vector<Node>& nodes, const std::string& path) {
+                Size total{0, nodes.size()};
+                for (size_t i = 0; i < nodes.size(); ++i) {
+                    if (!usesSubgraph(nodes[i])) continue;
+                    const auto id = constString(nodes[i], "subgraph");
+                    const auto* subgraph = graph.findSubgraph(id);
+                    if (!subgraph) {
+                        fail("E_PARAM_REF", indexPath(path + ".nodes", i) + ".settings.subgraph",
+                             "No such subgraph: " + id);
+                        continue;
+                    }
+                    if (open.contains(id)) {
+                        recursive = true;
+                        continue;
+                    }
+                    if (!known.contains(id)) {
+                        open.insert(id);
+                        const auto index = static_cast<size_t>(subgraph - graph.subgraphs.data());
+                        auto size = measure(subgraph->nodes, indexPath("subgraphs", index));
+                        ++size.depth;
+                        open.erase(id);
+                        known.emplace(id, size);
+                    }
+                    const auto& size = known.at(id);
+                    total.depth = std::max(total.depth, size.depth);
+                    // Capped so that repeated nesting cannot overflow.
+                    total.nodes = std::min(total.nodes + size.nodes, maxGraphNodes + 1);
+                }
+                return total;
+            };
+
+        const auto top = measure(graph.nodes, "graph");
+        // Subgraphs that nothing reaches still have to be valid.
+        int deepest = top.depth;
+        for (size_t i = 0; i < graph.subgraphs.size(); ++i)
+            if (!known.contains(graph.subgraphs[i].id)) {
+                open.insert(graph.subgraphs[i].id);
+                const auto size = measure(graph.subgraphs[i].nodes, indexPath("subgraphs", i));
+                open.erase(graph.subgraphs[i].id);
+                known.emplace(graph.subgraphs[i].id, Size{size.depth + 1, size.nodes});
+                deepest = std::max(deepest, size.depth + 1);
+            }
+
+        if (recursive) fail("E_NESTING", "subgraphs", "A subgraph contains itself");
+        else if (deepest > maxSubgraphDepth) fail("E_NESTING", "subgraphs", "Subgraphs are nested more than 4 deep");
+        if (top.nodes > maxGraphNodes)
+            fail("E_SCHEMA", "graph", "More than 4096 nodes once every subgraph is copied into place");
+    }
+
+    // ---- Feedback
+
+    // The shortest delay the setting can take, in samples at the lowest sample rate.
+    double shortestDelay(const Node& node, std::string_view settingName) const {
+        const auto& spec = *findBlock(node.type)->findSetting(settingName);
+        double value = std::get<double>(*spec.defaultValue);
+        std::string unit = spec.unit;
+
+        const auto found = node.settings.find(settingName);
+        if (found != node.settings.end()) {
+            // Even 1/64t lasts longer than one step at any tempo a host offers.
+            if (std::holds_alternative<BeatsRef>(found->second)) return feedbackStepSamples;
+            if (const auto* constant = std::get_if<ConstValue>(&found->second)) value = std::get<double>(*constant);
+            if (const auto* ref = std::get_if<ParamRef>(&found->second)) {
+                const auto* parameter = graph.findParameter(ref->id);
+                value = parameter->min;
+                unit = parameter->unit;
+            }
+        }
+        if (unit == "s") value *= 1000;
+        value = std::max(value, spec.min);  // The engine clamps parameters to the setting's range.
+        return spec.unit == "samples" ? value : value * lowestSampleRate / 1000;
+    }
+
+    bool delaysOneStep(const Node& node) const {
+        if (node.type == "delay")
+            return std::min(shortestDelay(node, "time"), shortestDelay(node, "timeRight")) >= feedbackStepSamples;
+        if (node.type == "comb") return shortestDelay(node, "delay") >= feedbackStepSamples;
+        if (node.type == "delaySamples") return shortestDelay(node, "samples") >= feedbackStepSamples;
+        return false;
+    }
+
+    // True when the subgraph has a long enough delay and no path from sub_in to sub_out avoids one.
+    bool guaranteesDelay(const Subgraph& subgraph) const {
+        std::unordered_set<std::string> delays;
+        for (const auto& node : subgraph.nodes)
+            if (delaysOneStep(node)) delays.insert(node.id);
+        if (delays.empty()) return false;
+
+        std::unordered_map<std::string, std::vector<std::string>> targets;
+        for (const auto& edge : subgraph.edges) targets[edge.from.node].push_back(edge.to.node);
+        std::unordered_set<std::string> seen{"sub_in"};
+        std::vector<std::string> open{"sub_in"};
+        while (!open.empty()) {
+            const auto id = std::move(open.back());
+            open.pop_back();
+            if (id == "sub_out") return false;
+            for (const auto& target : targets[id])
+                if (!delays.contains(target) && seen.insert(target).second) open.push_back(target);
+        }
+        return true;
+    }
+
+    void checkFeedback(const std::vector<Node>& nodes, const std::string& path) {
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (nodes[i].type != "feedback") continue;
+            const auto* subgraph = graph.findSubgraph(constString(nodes[i], "subgraph"));
+            if (subgraph && !guaranteesDelay(*subgraph))
+                fail("E_FEEDBACK_DELAY", indexPath(path + ".nodes", i),
+                     "Every path through a feedback subgraph needs a delay of at least 32 samples");
+        }
+    }
+
+    // ---- Streams
+
+    static bool canProduce(const std::string& type, StreamKind kind) {
+        switch (kind) {
+            case StreamKind::spectrum: return type == "analyzer";
+            case StreamKind::meter:
+                return type == "meter" || type == "loudness" || type == "compressor" || type == "limiter" ||
+                       type == "gate" || type == "transient" || type == "dynamicEq";
+            case StreamKind::waveform: return type == "scope";
+            case StreamKind::correlation: return type == "correlation";
+            case StreamKind::modValue: return false;  // The catalog has no modulation sources yet.
+        }
+        return false;
+    }
+
+    const Node* findNode(const std::string& id) const {
+        const auto search = [&](const std::vector<Node>& nodes) -> const Node* {
+            const auto found = std::find_if(nodes.begin(), nodes.end(), [&](const Node& n) { return n.id == id; });
+            return found == nodes.end() ? nullptr : &*found;
+        };
+        if (const auto* node = search(graph.nodes)) return node;
+        for (const auto& subgraph : graph.subgraphs)
+            if (const auto* node = search(subgraph.nodes)) return node;
+        return nullptr;
+    }
+
+    void checkStreams() {
+        for (size_t i = 0; i < graph.streams.size(); ++i) {
+            const auto& stream = graph.streams[i];
+            const auto at = indexPath("streams", i);
+            const auto* node = findNode(stream.node);
+            if (!node) {
+                fail("E_PARAM_REF", at + ".node", "No such node: " + stream.node);
+                continue;
+            }
+            if (!canProduce(node->type, stream.kind)) {
+                fail("E_SCHEMA", at + ".kind", node->type + " does not produce this kind of stream");
+                continue;
+            }
+            if (stream.kind != StreamKind::spectrum) continue;
+            auto fftSize = constString(*node, "fftSize");
+            if (fftSize.empty()) fftSize = std::get<std::string>(*findBlock("analyzer")->findSetting("fftSize")->defaultValue);
+            if (std::to_string(stream.size) != fftSize)
+                fail("E_SCHEMA", at + ".size", "Must equal the analyzer's fftSize, " + fftSize);
+        }
+    }
+};
+
+}  // namespace
+
+void checkConnections(const Graph& graph, std::vector<GraphError>& errors) { Checker(graph, errors).run(); }
+
+}  // namespace react2ap
