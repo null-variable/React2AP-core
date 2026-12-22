@@ -83,6 +83,13 @@ target_compile_definitions(react2ap_engine PRIVATE REACT2AP_VERSION="${PROJECT_V
 target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
   react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
 
+# The plugin binary, the same for every plugin. The build tool adds graph.json and the screen to it.
+add_library(react2ap_clap MODULE src/formats/clap_entry.cpp src/formats/clap_plugin.cpp)
+target_link_libraries(react2ap_clap PRIVATE react2ap_engine react2ap_clap_headers react2ap_choc)
+set_target_properties(react2ap_clap PROPERTIES
+  OUTPUT_NAME React2AP PREFIX "" SUFFIX ".clap"
+  BUNDLE ON BUNDLE_EXTENSION clap)
+
 # contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
 # changing them; the tests fail while the committed file is out of date.
 add_executable(react2ap_write_catalog tools/write_catalog.cpp)

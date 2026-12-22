@@ -1,0 +1,431 @@
+#include "formats/clap_plugin.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <exception>
+#include <memory>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "engine/engine.h"
+#include "engine/parameter_text.h"
+#include "engine/session.h"
+
+namespace react2ap {
+namespace {
+
+constexpr size_t eventCapacity = 1024;
+
+// Cuts long text between characters, not inside one.
+void copyText(char* out, size_t size, std::string_view text) {
+    if (size == 0) return;
+    size_t length = std::min(text.size(), size - 1);
+    if (length < text.size())
+        while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80) --length;
+    std::copy_n(text.data(), length, out);
+    out[length] = '\0';
+}
+
+// Hosts turn values into 0 to 1 without knowing about scales, so floats are handed over that way.
+double toHost(const Parameter& p, double value) { return p.type == ParamType::float_ ? toNormalized(p, value) : value; }
+double fromHost(const Parameter& p, double value) {
+    return p.type == ParamType::float_ && std::isfinite(value) ? fromNormalized(p, value) : value;
+}
+
+struct AudioPort {
+    const Bus* bus;
+    size_t index;  // Among the audio buses of its direction, as the engine counts them.
+};
+
+class ClapPlugin {
+public:
+    ClapPlugin(const PluginBundle& newBundle, const clap_host_t* newHost) : bundle(newBundle), host(newHost) {
+        plugin.desc = &bundle.descriptor;
+        plugin.plugin_data = this;
+        plugin.init = [](const clap_plugin_t* p) { return guarded([&] { return self(p).init(); }); };
+        plugin.destroy = [](const clap_plugin_t* p) { delete &self(p); };
+        plugin.activate = [](const clap_plugin_t* p, double rate, uint32_t, uint32_t maxFrames) {
+            return guarded([&] { return self(p).activate(rate, maxFrames); });
+        };
+        plugin.deactivate = [](const clap_plugin_t* p) {
+            self(p).active = false;
+            if (self(p).engine) self(p).engine->deactivate();
+        };
+        plugin.start_processing = [](const clap_plugin_t*) { return true; };
+        plugin.stop_processing = [](const clap_plugin_t*) {};
+        plugin.reset = [](const clap_plugin_t* p) {
+            if (self(p).engine) self(p).engine->reset();
+        };
+        plugin.process = [](const clap_plugin_t* p, const clap_process_t* data) { return self(p).process(*data); };
+        plugin.get_extension = [](const clap_plugin_t*, const char* id) { return extension(id); };
+        plugin.on_main_thread = [](const clap_plugin_t* p) {
+            if (self(p).session) self(p).session->update();
+        };
+    }
+
+    const clap_plugin_t* interface() const { return &plugin; }
+
+private:
+    static ClapPlugin& self(const clap_plugin_t* p) { return *static_cast<ClapPlugin*>(p->plugin_data); }
+
+    // Exceptions, such as running out of memory, must not reach the host.
+    template <typename Work>
+    static bool guarded(Work&& work) {
+        try {
+            return work();
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    template <typename Extension>
+    const Extension* hostExtension(const char* id) const {
+        return static_cast<const Extension*>(host->get_extension(host, id));
+    }
+
+    // ---- Lifecycle
+
+    bool init() {
+        hostParams = hostExtension<clap_host_params_t>(CLAP_EXT_PARAMS);
+        hostLatency = hostExtension<clap_host_latency_t>(CLAP_EXT_LATENCY);
+        hostTail = hostExtension<clap_host_tail_t>(CLAP_EXT_TAIL);
+
+        auto problem = bundle.problem;
+        if (bundle.graph) {
+            std::vector<GraphError> errors;
+            engine = Engine::create(*bundle.graph, errors);
+            if (!engine) problem = errors.front().path + ": " + errors.front().message;
+        }
+        if (!engine) {
+            if (const auto* log = hostExtension<clap_host_log_t>(CLAP_EXT_LOG))
+                log->log(host, CLAP_LOG_ERROR, ("graph.json cannot be used, the plugin stays silent. " + problem).c_str());
+            return true;
+        }
+
+        const auto& graph = engine->graph();
+        for (size_t i = 0; i < graph.parameters.size(); ++i) parameterByHostId.emplace(graph.parameters[i].hostId, i);
+        for (const auto& bus : graph.buses) {
+            if (bus.kind != PortKind::audio) continue;
+            auto& ports = bus.isInput ? inputPorts : outputPorts;
+            ports.push_back({&bus, ports.size()});
+        }
+        // CLAP wants the main port first.
+        for (auto* ports : {&inputPorts, &outputPorts})
+            std::stable_partition(ports->begin(), ports->end(), [](const AudioPort& port) { return port.bus->main; });
+        inputs.resize(inputPorts.size());
+        outputs.resize(outputPorts.size());
+        inputsNow.resize(inputPorts.size());
+        outputsNow.resize(outputPorts.size());
+        events.reserve(eventCapacity);
+        session.emplace(*engine, bundle.resources, [this] { host->request_callback(host); });
+        return true;
+    }
+
+    bool activate(double rate, uint32_t maxFrames) {
+        if (!engine) return true;
+        sampleRate = rate;
+        if (offline) session->finishLoading();
+        restartRequested = false;
+        engine->activate(rate, static_cast<int>(std::min<uint32_t>(maxFrames, INT32_MAX)));
+        const int latency = engine->latencySamples();
+        if (std::exchange(reportedLatency, latency) != latency && hostLatency) hostLatency->changed(host);
+        reportedTail = engine->tailSamples();
+        active = true;
+        return true;
+    }
+
+    // Any thread. An inactive plugin takes the new latency when it is activated.
+    void restartIfNeeded() {
+        if (active && engine->parameters().needsRestart() && !restartRequested.exchange(true)) host->request_restart(host);
+    }
+
+    // ---- Audio
+
+    clap_process_status process(const clap_process_t& data) {
+        if (!engine) {
+            silence(data);
+            return CLAP_PROCESS_SLEEP;
+        }
+        connect(data);
+        if (data.transport) readTransport(*data.transport);
+        else tempo = 120, beat.reset();
+
+        // Runs up to an event only when the tempo changes there or there are too many events at once.
+        const int frames = static_cast<int>(data.frames_count);
+        int start = 0;
+        events.clear();
+        const uint32_t count = data.in_events ? data.in_events->size(data.in_events) : 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto* header = data.in_events->get(data.in_events, i);
+            const int time = std::clamp(static_cast<int>(std::min<uint32_t>(header->time, INT32_MAX)), start, frames);
+            if (header->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
+            if (header->type == CLAP_EVENT_TRANSPORT) {
+                run(start, time);
+                start = time;
+                readTransport(*reinterpret_cast<const clap_event_transport_t*>(header));
+            } else if (const auto change = readParameter(*header)) {
+                if (events.size() == eventCapacity) {
+                    run(start, time);
+                    start = time;
+                }
+                events.push_back({time - start, change->first, change->second});
+            }
+        }
+        const bool idle = run(start, frames);
+
+        restartIfNeeded();
+        if (const auto tail = engine->tailSamples(); std::exchange(reportedTail, tail) != tail && hostTail)
+            hostTail->changed(host);
+        return idle ? CLAP_PROCESS_SLEEP : CLAP_PROCESS_CONTINUE;
+    }
+
+    static void silence(const clap_process_t& data) {
+        for (uint32_t i = 0; i < data.audio_outputs_count; ++i)
+            for (uint32_t c = 0; c < data.audio_outputs[i].channel_count; ++c)
+                if (data.audio_outputs[i].data32) std::fill_n(data.audio_outputs[i].data32[c], data.frames_count, 0.0f);
+    }
+
+    void connect(const clap_process_t& data) {
+        const auto isUsable = [](const AudioPort& port, const clap_audio_buffer_t& buffer) {
+            return buffer.data32 && buffer.channel_count >= static_cast<uint32_t>(port.bus->channels);
+        };
+        for (size_t i = 0; i < inputPorts.size(); ++i) {
+            auto& input = inputs[inputPorts[i].index] = {};
+            if (i >= data.audio_inputs_count || !isUsable(inputPorts[i], data.audio_inputs[i])) continue;
+            std::copy_n(data.audio_inputs[i].data32, inputPorts[i].bus->channels, input.channels.begin());
+        }
+        for (size_t i = 0; i < outputPorts.size(); ++i) {
+            auto& output = outputs[outputPorts[i].index] = {};
+            if (i >= data.audio_outputs_count || !isUsable(outputPorts[i], data.audio_outputs[i])) continue;
+            data.audio_outputs[i].constant_mask = 0;
+            std::copy_n(data.audio_outputs[i].data32, outputPorts[i].bus->channels, output.channels.begin());
+        }
+    }
+
+    void readTransport(const clap_event_transport_t& transport) {
+        tempo = transport.flags & CLAP_TRANSPORT_HAS_TEMPO && transport.tempo > 0 ? transport.tempo : 120;
+        beat.reset();
+        if (transport.flags & CLAP_TRANSPORT_IS_PLAYING && transport.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE)
+            beat = static_cast<double>(transport.song_pos_beats) / static_cast<double>(CLAP_BEATTIME_FACTOR);
+    }
+
+    // The parameter's index and its value in its own unit.
+    std::optional<std::pair<size_t, double>> readParameter(const clap_event_header_t& header) const {
+        if (header.space_id != CLAP_CORE_EVENT_SPACE_ID || header.type != CLAP_EVENT_PARAM_VALUE) return {};
+        const auto& event = reinterpret_cast<const clap_event_param_value_t&>(header);
+        const auto found = parameterByHostId.find(event.param_id);
+        if (found == parameterByHostId.end()) return {};
+        return std::pair{found->second, fromHost(engine->graph().parameters[found->second], event.value)};
+    }
+
+    // Hands over the collected events. Those at `end` take effect after it.
+    bool run(int start, int end) {
+        for (size_t i = 0; i < inputs.size(); ++i)
+            for (size_t c = 0; c < 2; ++c)
+                inputsNow[i].channels[c] = inputs[i].channels[c] ? inputs[i].channels[c] + start : nullptr;
+        for (size_t i = 0; i < outputs.size(); ++i)
+            for (size_t c = 0; c < 2; ++c)
+                outputsNow[i].channels[c] = outputs[i].channels[c] ? outputs[i].channels[c] + start : nullptr;
+        const bool idle = engine->process({inputsNow, outputsNow, events, end - start, tempo, offline, beat});
+        if (beat) *beat += (end - start) * tempo / 60 / sampleRate;
+        events.clear();
+        return idle;
+    }
+
+    // ---- Extensions
+
+    static const void* extension(std::string_view id) {
+        static constexpr clap_plugin_params_t params{countParameters, parameterInfo, parameterValue,
+                                                     parameterText,   parseParameter, flush};
+        static constexpr clap_plugin_audio_ports_t audioPorts{countPorts, portInfo};
+        static constexpr clap_plugin_state_t state{save, load};
+        static constexpr clap_plugin_latency_t latency{
+            [](const clap_plugin_t* p) { return static_cast<uint32_t>(self(p).reportedLatency); }};
+        // Infinite from INT32_MAX on.
+        static constexpr clap_plugin_tail_t tail{[](const clap_plugin_t* p) {
+            return self(p).engine ? static_cast<uint32_t>(std::min<int64_t>(self(p).engine->tailSamples(), INT32_MAX)) : 0;
+        }};
+        static constexpr clap_plugin_render_t render{[](const clap_plugin_t*) { return false; }, setRenderMode};
+        if (id == CLAP_EXT_PARAMS) return &params;
+        if (id == CLAP_EXT_AUDIO_PORTS) return &audioPorts;
+        if (id == CLAP_EXT_STATE) return &state;
+        if (id == CLAP_EXT_LATENCY) return &latency;
+        if (id == CLAP_EXT_TAIL) return &tail;
+        if (id == CLAP_EXT_RENDER) return &render;
+        return nullptr;
+    }
+
+    static bool setRenderMode(const clap_plugin_t* p, clap_plugin_render_mode mode) {
+        auto& me = self(p);
+        me.offline = mode == CLAP_RENDER_OFFLINE;
+        return guarded([&] {
+            if (me.offline && me.session) me.session->finishLoading();
+            return true;
+        });
+    }
+
+    static uint32_t countParameters(const clap_plugin_t* p) {
+        return self(p).engine ? static_cast<uint32_t>(self(p).engine->graph().parameters.size()) : 0;
+    }
+
+    static bool parameterInfo(const clap_plugin_t* p, uint32_t index, clap_param_info_t* info) {
+        if (index >= countParameters(p)) return false;
+        const auto& spec = self(p).engine->graph().parameters[index];
+        const bool isFloat = spec.type == ParamType::float_;
+        *info = {};
+        info->id = spec.hostId;
+        if (spec.automatable) info->flags |= CLAP_PARAM_IS_AUTOMATABLE;
+        if (!isFloat) info->flags |= CLAP_PARAM_IS_STEPPED;
+        if (spec.type == ParamType::choice) info->flags |= CLAP_PARAM_IS_ENUM;
+        if (spec.isBypass) info->flags |= CLAP_PARAM_IS_BYPASS;
+        copyText(info->name, sizeof info->name, spec.name);
+        copyText(info->module, sizeof info->module, spec.group);
+        info->min_value = isFloat ? 0 : spec.min;
+        info->max_value = isFloat ? 1 : spec.max;
+        info->default_value = toHost(spec, constrainValue(spec, spec.defaultValue));
+        return true;
+    }
+
+    // Null when there is no such parameter.
+    const Parameter* parameter(clap_id id) const {
+        const auto found = parameterByHostId.find(id);
+        return found == parameterByHostId.end() ? nullptr : &engine->graph().parameters[found->second];
+    }
+
+    static bool parameterValue(const clap_plugin_t* p, clap_id id, double* value) {
+        const auto* spec = self(p).parameter(id);
+        if (!spec) return false;
+        *value = toHost(*spec, self(p).engine->parameters().get(self(p).parameterByHostId.at(id)));
+        return true;
+    }
+
+    static bool parameterText(const clap_plugin_t* p, clap_id id, double value, char* out, uint32_t size) {
+        const auto* spec = self(p).parameter(id);
+        if (!spec || !std::isfinite(value)) return false;
+        return guarded([&] {
+            copyText(out, size, valueToText(*spec, fromHost(*spec, value)));
+            return true;
+        });
+    }
+
+    static bool parseParameter(const clap_plugin_t* p, clap_id id, const char* text, double* value) {
+        const auto* spec = self(p).parameter(id);
+        if (!spec) return false;
+        return guarded([&] {
+            const auto parsed = textToValue(*spec, text);
+            if (parsed) *value = toHost(*spec, *parsed);
+            return parsed.has_value();
+        });
+    }
+
+    // On the audio thread while active, otherwise on the main thread.
+    static void flush(const clap_plugin_t* p, const clap_input_events_t* in, const clap_output_events_t*) {
+        auto& me = self(p);
+        if (!me.engine || !in) return;
+        const uint32_t count = in->size(in);
+        for (uint32_t i = 0; i < count; ++i)
+            if (const auto change = me.readParameter(*in->get(in, i))) me.engine->parameters().set(change->first, change->second);
+        me.restartIfNeeded();
+    }
+
+    static uint32_t countPorts(const clap_plugin_t* p, bool isInput) {
+        return static_cast<uint32_t>((isInput ? self(p).inputPorts : self(p).outputPorts).size());
+    }
+
+    static bool portInfo(const clap_plugin_t* p, uint32_t index, bool isInput, clap_audio_port_info_t* info) {
+        const auto& ports = isInput ? self(p).inputPorts : self(p).outputPorts;
+        const auto& others = isInput ? self(p).outputPorts : self(p).inputPorts;
+        if (index >= ports.size()) return false;
+        const auto& bus = *ports[index].bus;
+        *info = {};
+        info->id = hashHostId(bus.id);
+        copyText(info->name, sizeof info->name, bus.id);
+        info->flags = bus.main ? CLAP_AUDIO_PORT_IS_MAIN : 0;
+        info->channel_count = static_cast<uint32_t>(bus.channels);
+        info->port_type = bus.channels == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+        info->in_place_pair = CLAP_INVALID_ID;
+        if (bus.main && !others.empty() && others[0].bus->main && others[0].bus->channels == bus.channels)
+            info->in_place_pair = hashHostId(others[0].bus->id);
+        return true;
+    }
+
+    // Without a graph the state is only passed through, so that nothing is lost.
+    static bool save(const clap_plugin_t* p, const clap_ostream_t* stream) {
+        return guarded([&] {
+            auto& me = self(p);
+            const auto bytes = me.session ? me.session->save() : me.untouchedState;
+            if (!bytes) return false;
+            for (size_t done = 0; done < bytes->size();) {
+                const auto written = stream->write(stream, bytes->data() + done, bytes->size() - done);
+                if (written <= 0) return false;
+                done += static_cast<size_t>(written);
+            }
+            return true;
+        });
+    }
+
+    static bool load(const clap_plugin_t* p, const clap_istream_t* stream) {
+        return guarded([&] {
+            auto& me = self(p);
+            std::vector<std::byte> bytes;
+            for (;;) {
+                constexpr size_t step = 64 * 1024;
+                const size_t before = bytes.size();
+                bytes.resize(before + step);
+                const auto count = stream->read(stream, bytes.data() + before, step);
+                if (count < 0) return false;
+                bytes.resize(before + static_cast<size_t>(count));
+                if (count == 0) break;
+            }
+            if (!me.session) {
+                me.untouchedState = std::move(bytes);
+                return true;
+            }
+            std::string message;
+            const bool readable = me.session->restore(bytes, message);
+            if (me.offline) me.session->finishLoading();
+            if (me.hostParams) me.hostParams->rescan(me.host, CLAP_PARAM_RESCAN_VALUES);
+            me.restartIfNeeded();
+            return readable;
+        });
+    }
+
+    const PluginBundle& bundle;
+    const clap_host_t* const host;
+    clap_plugin_t plugin{};
+    const clap_host_params_t* hostParams = nullptr;
+    const clap_host_latency_t* hostLatency = nullptr;
+    const clap_host_tail_t* hostTail = nullptr;
+
+    std::unique_ptr<Engine> engine;  // Null without a usable graph.
+    std::optional<Session> session;
+    std::optional<std::vector<std::byte>> untouchedState;
+    std::unordered_map<clap_id, size_t> parameterByHostId;
+    std::vector<AudioPort> inputPorts, outputPorts;  // In the order the host sees.
+
+    double sampleRate = 48000;
+    int reportedLatency = 0;
+    std::atomic<bool> active{false};
+    std::atomic<bool> offline{false};
+    std::atomic<bool> restartRequested{false};
+
+    // Audio thread.
+    std::vector<HostInput> inputs, inputsNow;
+    std::vector<HostOutput> outputs, outputsNow;
+    std::vector<ParameterEvent> events;
+    double tempo = 120;
+    std::optional<double> beat;
+    int64_t reportedTail = 0;
+};
+
+}  // namespace
+
+const clap_plugin_t* createClapPlugin(const PluginBundle& bundle, const clap_host_t* host) {
+    return (new ClapPlugin(bundle, host))->interface();
+}
+
+}  // namespace react2ap
