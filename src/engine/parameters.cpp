@@ -29,14 +29,15 @@ double constrainValue(const Parameter& parameter, double value) {
     }
     if (parameter.step > 0)
         value = parameter.min + std::round((value - parameter.min) / parameter.step) * parameter.step;
-    return std::clamp(value, parameter.min, parameter.max);
+    // In the precision of the state file, so that saving and loading changes nothing.
+    return static_cast<float>(std::clamp(value, parameter.min, parameter.max));
 }
 
 ParameterStore::ParameterStore(const std::vector<Parameter>& parameters) {
     for (const auto& parameter : parameters) {
         auto& track = tracks.emplace_back();
         track.spec = &parameter;
-        track.shared.store(parameter.defaultValue, std::memory_order_relaxed);
+        track.shared.store(constrainValue(parameter, parameter.defaultValue), std::memory_order_relaxed);
     }
 }
 
