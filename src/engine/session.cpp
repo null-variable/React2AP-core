@@ -1,0 +1,239 @@
+#include "engine/session.h"
+
+#include <algorithm>
+#include <exception>
+#include <fstream>
+#include <set>
+#include <utility>
+
+#include "engine/json.h"
+#include "resources/impulse.h"
+
+namespace react2ap {
+namespace {
+
+std::string toUtf8(const std::filesystem::path& path) {
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+std::filesystem::path fromUtf8(const std::string& text) {
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+std::shared_ptr<const ResourceFile> readFile(const std::filesystem::path& path) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) return nullptr;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error) return nullptr;
+    std::ifstream in(path, std::ios::binary);
+    std::vector<std::byte> bytes(static_cast<size_t>(size));
+    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
+    return in ? std::make_shared<ResourceFile>(std::move(bytes)) : nullptr;
+}
+
+}  // namespace
+
+Session::Session(Engine& newEngine, std::filesystem::path bundleFolder)
+    : engine(newEngine), bundle(std::move(bundleFolder)), slots(engine.graph().resources.size()),
+      task([this] { load(); }) {
+    state.resources.resize(slots.size());
+    for (size_t i = 0; i < slots.size(); ++i) useResource(i);
+}
+
+bool Session::update() {
+    if (!running || !task.done()) return false;
+    finish();
+    startNext();
+    return true;
+}
+
+void Session::finishLoading() {
+    while (running) {
+        task.wait();
+        update();
+    }
+}
+
+const Resource* Session::findChoosable(std::string_view id) const {
+    const auto* found = engine.graph().findResource(id);
+    return found && found->userSelectable && found->kind == ResourceKind::impulse ? found : nullptr;
+}
+
+bool Session::chooseFile(std::string_view resource, const std::filesystem::path& file) {
+    const auto* found = findChoosable(resource);
+    if (!found) return false;
+    unreadable.reset();
+    Job next;
+    next.chosen = true;
+    next.path = file;
+    request(static_cast<size_t>(found - engine.graph().resources.data()), std::move(next));
+    return true;
+}
+
+bool Session::resetResource(std::string_view resource) {
+    const auto* found = findChoosable(resource);
+    if (!found) return false;
+    unreadable.reset();
+    const auto index = static_cast<size_t>(found - engine.graph().resources.data());
+    state.resources[index] = {};
+    filesChanged = true;
+    useResource(index);
+    return true;
+}
+
+bool Session::setUi(std::string_view json) {
+    std::string message;
+    const auto parsed = parseJson(json, message);
+    if (!parsed) return false;
+    // Formatted as after loading, so that the same state gives the same bytes.
+    state.ui = choc::json::toString(*parsed);
+    return true;
+}
+
+void Session::readParameters() {
+    state.parameters.resize(engine.graph().parameters.size());
+    for (size_t i = 0; i < state.parameters.size(); ++i) state.parameters[i] = engine.parameters().get(i);
+}
+
+std::optional<std::vector<std::byte>> Session::save() {
+    readParameters();
+    if (unreadable && state.parameters == parametersThen) return unreadable;
+    unreadable.reset();
+    if (std::exchange(filesChanged, false)) files = EmbeddedFiles(state.resources);
+    return writeState(engine.graph(), state, files);
+}
+
+bool Session::restore(std::span<const std::byte> bytes, std::string& message) {
+    auto loaded = readState(engine.graph(), bytes, message);
+    const bool readable = loaded.has_value();
+    if (!readable) {
+        loaded.emplace();
+        for (const auto& parameter : engine.graph().parameters) loaded->parameters.push_back(parameter.defaultValue);
+        loaded->resources.resize(slots.size());
+    }
+    state = std::move(*loaded);
+    filesChanged = true;
+    engine.parameters().restore(state.parameters);
+    for (size_t i = 0; i < slots.size(); ++i) useResource(i);
+
+    unreadable.reset();
+    if (!readable) {
+        unreadable.emplace(bytes.begin(), bytes.end());
+        readParameters();
+        parametersThen = state.parameters;
+    }
+    return readable;
+}
+
+// Makes the engine use what the state says.
+void Session::useResource(size_t index) {
+    const auto& spec = engine.graph().resources[index];
+    const auto& wanted = state.resources[index];
+    auto& slot = slots[index];
+    if (spec.kind != ResourceKind::impulse) return;
+
+    const auto stop = [&](ResourceStatus status) {
+        ++slot.ticket;
+        slot.waiting.reset();
+        slot.status = status;
+        slot.problem.clear();
+        if (status == ResourceStatus::ready) return;
+        slot.playing.reset();
+        engine.setImpulse(spec.id, nullptr);
+    };
+    Job next;
+    switch (wanted.source) {
+        case ResourceSource::none: return stop(ResourceStatus::empty);
+        case ResourceSource::default_:
+            if (!spec.defaultPath) return stop(ResourceStatus::empty);
+            next.path = bundle / fromUtf8(*spec.defaultPath);
+            break;
+        case ResourceSource::embedded:
+            if (!wanted.file) return stop(ResourceStatus::missing);
+            if (slot.playing == wanted.file->hash) return stop(ResourceStatus::ready);
+            next.file = wanted.file;
+            break;
+        case ResourceSource::path:
+            if (slot.playing == wanted.hash) return stop(ResourceStatus::ready);
+            next.path = fromUtf8(wanted.path);
+            break;
+    }
+    request(index, std::move(next));
+}
+
+void Session::request(size_t index, Job next) {
+    auto& slot = slots[index];
+    next.resource = index;
+    next.ticket = ++slot.ticket;
+    slot.waiting = std::move(next);
+    slot.status = ResourceStatus::loading;
+    slot.problem.clear();
+    startNext();
+}
+
+void Session::startNext() {
+    if (running) return;
+    for (auto& slot : slots) {
+        if (!slot.waiting) continue;
+        job = std::move(*slot.waiting);
+        slot.waiting.reset();
+        running = true;
+        task.start();
+        return;
+    }
+}
+
+// On the background thread.
+void Session::load() {
+    try {
+        if (!job.file) job.file = readFile(job.path);
+        if (job.file) job.impulse = decodeImpulse(job.file->bytes, job.message);
+        else job.missing = true;
+    } catch (const std::exception& e) {  // Out of memory.
+        job.message = e.what();
+    }
+}
+
+void Session::finish() {
+    running = false;
+    const auto done = std::exchange(job, {});
+    auto& slot = slots[done.resource];
+    if (done.ticket != slot.ticket) return;
+
+    auto& current = state.resources[done.resource];
+    if (done.file && (done.chosen || current.source == ResourceSource::path)) {
+        // A file that is used by its path may have changed since the state was saved.
+        const bool embeds = done.chosen && done.file->bytes.size() <= maxEmbeddedFile;
+        current = {embeds ? ResourceSource::embedded : ResourceSource::path, toUtf8(done.path.filename()),
+                   embeds ? done.file : nullptr, toUtf8(done.path), done.file->bytes.size(), done.file->hash};
+        limitEmbedded();
+        filesChanged = true;
+    }
+    slot.status = done.impulse ? ResourceStatus::ready : done.missing ? ResourceStatus::missing : ResourceStatus::failed;
+    slot.problem = done.impulse || done.missing ? std::string() : done.message;
+    slot.playing.reset();
+    if (done.impulse) slot.playing = done.file->hash;
+    engine.setImpulse(engine.graph().resources[done.resource].id, done.impulse);
+}
+
+// Turns the largest files into paths until the rest is small enough. Files that came with a state have
+// no path and stay.
+void Session::limitEmbedded() {
+    for (;;) {
+        uint64_t total = 0;
+        std::set<Sha256> counted;
+        ResourceState* largest = nullptr;
+        for (auto& resource : state.resources) {
+            if (resource.source != ResourceSource::embedded || !resource.file) continue;
+            if (counted.insert(resource.file->hash).second) total += resource.file->bytes.size();
+            if (!resource.path.empty() && (!largest || resource.file->bytes.size() > largest->file->bytes.size()))
+                largest = &resource;
+        }
+        if (total <= maxEmbeddedTotal || !largest) return;
+        largest->source = ResourceSource::path;
+        largest->file.reset();
+    }
+}
+
+}  // namespace react2ap

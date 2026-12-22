@@ -9,6 +9,7 @@ add_executable(react2ap_tests
   halfband_test.cpp
   impulse_test.cpp
   partitioned_convolver_test.cpp
+  session_test.cpp
   state_test.cpp
 )
 target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_doctest)
