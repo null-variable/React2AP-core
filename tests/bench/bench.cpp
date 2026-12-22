@@ -1,0 +1,148 @@
+// Measures what blocks cost against the budgets in the block spec, section 11: 48 kHz, stereo,
+// buffers of 128 samples. Returns 1 when a block is over its budget. Only meaningful in a release build.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "engine/engine.h"
+#include "graph_json.h"
+#include "resources/impulse.h"
+
+using namespace react2ap;
+using namespace react2ap::test;
+
+namespace {
+
+constexpr int sampleRate = 48000;
+constexpr int bufferSize = 128;
+constexpr int buffers = 5 * sampleRate / bufferSize;
+constexpr int rounds = 5;
+
+struct Entry {
+    std::string label, type, settings;
+    double budget;  // In percent of real time.
+    std::string subgraphs = "";
+    std::string stream = "";  // The kind to subscribe to.
+};
+
+std::string eqBands() {
+    std::string out = R"("bands":{"const":8})";
+    for (int n = 1; n <= 8; ++n) {
+        const auto band = ",\"band" + std::to_string(n);
+        out += band + R"(Enabled":{"const":true})" + band + R"(Gain":{"const":3})";
+    }
+    return out;
+}
+
+std::string dynamicBands() {
+    std::string out = R"("bands":{"const":4})";
+    for (int n = 1; n <= 4; ++n) {
+        const auto band = ",\"band" + std::to_string(n);
+        out += band + R"(Enabled":{"const":true})" + band + R"(Threshold":{"const":-40})";
+    }
+    return out;
+}
+
+std::vector<float> noise(size_t length) {
+    std::vector<float> out(length);
+    uint32_t state = 1;
+    for (auto& sample : out) {
+        state = state * 1664525u + 1013904223u;
+        sample = static_cast<float>(static_cast<int32_t>(state)) / 2147483648.0f;
+    }
+    return out;
+}
+
+// The fastest of several rounds, which other programs disturb the least. Below 0 on failure.
+double measure(const Entry& entry, const std::array<std::vector<float>, 2>& input) {
+    Document d;
+    d.nodes = node("n", entry.type, entry.settings);
+    d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
+    d.subgraphs = entry.subgraphs;
+    d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
+    if (!entry.stream.empty())
+        d.streams = R"({"id":"s","node":"n","kind":")" + entry.stream + (entry.stream == "spectrum" ? R"(","size":2048})" : "\"}");
+    auto parsed = parseGraph(d.json());
+    if (!parsed.graph) return -1;
+    std::vector<GraphError> errors;
+    const auto engine = Engine::create(std::move(*parsed.graph), errors);
+    if (!engine) return -1;
+    auto impulse = std::make_shared<Impulse>();
+    impulse->channels.assign(2, noise(3 * sampleRate));
+    impulse->sampleRate = sampleRate;
+    engine->setImpulse("room", impulse);
+    engine->setSubscribed("s", !entry.stream.empty());
+    engine->activate(sampleRate, bufferSize);
+
+    std::array<std::array<float, bufferSize>, 2> out{};
+    double best = 1e9;
+    for (int round = 0; round < rounds; ++round) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int b = 0; b < buffers; ++b) {
+            const HostInput in{{input[0].data() + b * bufferSize, input[1].data() + b * bufferSize}};
+            const HostOutput output{{out[0].data(), out[1].data()}};
+            engine->process({{&in, 1}, {&output, 1}, {}, bufferSize, 120, false});
+        }
+        const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - start;
+        best = std::min(best, spent.count() * sampleRate / (static_cast<double>(buffers) * bufferSize) * 100);
+    }
+    return best;
+}
+
+}  // namespace
+
+int main() {
+    const std::vector<Entry> entries{
+        {"gain", "gain", R"("db":{"const":-6})", 0.05},
+        {"pan", "pan", "", 0.05},
+        {"polarity", "polarity", "", 0.05},
+        {"stereo", "stereo", "", 0.05},
+        {"delaySamples", "delaySamples", R"("samples":{"const":100})", 0.05},
+        {"filter", "filter", "", 0.1},
+        {"allpass", "allpass", "", 0.1},
+        {"dcBlock", "dcBlock", "", 0.1},
+        {"eq, 8 bands, minimum", "eq", eqBands(), 0.5},
+        {"eq, 8 bands, linear 8192", "eq", eqBands() + R"(,"phase":{"const":"linear"})", 2},
+        {"compressor", "compressor", "", 0.3},
+        {"gate", "gate", "", 0.3},
+        {"transient", "transient", R"("attack":{"const":50},"sustain":{"const":50})", 0.3},
+        {"limiter, true peak", "limiter", R"("ceiling":{"const":-6},"truePeak":{"const":true})", 0.8},
+        {"dynamicEq, 4 bands", "dynamicEq", dynamicBands(), 1},
+        {"delay", "delay", "", 0.3},
+        {"reverb, hall", "reverb", "", 2},
+        {"reverb, spring", "reverb", R"("algorithm":{"const":"spring"})", 2},
+        // Runs faster than real time, so this includes waiting for the pool threads.
+        {"convolution, 3 s, zero", "convolution", R"("ir":{"resource":"room"})", 3},
+        {"saturator, oversampled 4x", "oversample", R"("factor":{"const":"4"},"subgraph":{"const":"body"})", 1,
+         subgraph("body", node("s", "saturator"), edge("sub_in:out", "s:in") + "," + edge("s:out", "sub_out:in"))},
+        {"analyzer, idle", "analyzer", "", 0.01},
+        {"analyzer, subscribed", "analyzer", "", 0.2, "", "spectrum"},
+        {"meter, idle", "meter", "", 0.01},
+        {"meter, subscribed", "meter", "", 0.2, "", "meter"},
+        {"loudness, idle", "loudness", "", 0.01},
+        {"loudness, subscribed", "loudness", "", 0.2, "", "meter"},
+        {"scope, idle", "scope", "", 0.01},
+        {"scope, subscribed", "scope", "", 0.2, "", "waveform"},
+        {"correlation, idle", "correlation", "", 0.01},
+        {"correlation, subscribed", "correlation", "", 0.2, "", "correlation"},
+        {"meter, true peak", "meter", R"("truePeak":{"const":true})", 0.2, "", "meter"},
+    };
+    const std::array<std::vector<float>, 2> input{noise(static_cast<size_t>(buffers) * bufferSize),
+                                                  noise(static_cast<size_t>(buffers) * bufferSize)};
+    bool passed = true;
+    std::printf("%-26s %8s %8s\n", "% of real time", "cost", "budget");
+    for (const auto& entry : entries) {
+        const double cost = measure(entry, input);
+        const bool good = cost >= 0 && cost <= entry.budget;
+        passed = passed && good;
+        std::printf("%-26s %8.3f %8.2f%s\n", entry.label.c_str(), cost, entry.budget,
+                    cost < 0 ? "  FAILED TO RUN" : good ? "" : "  OVER BUDGET");
+    }
+    return passed ? 0 : 1;
+}
