@@ -105,6 +105,14 @@ struct Engine::Impl {
         maxFrames = 0;
     }
 
+    void reset() {
+        store.reset();
+        nodes.clear();
+        if (!canBypass()) return;
+        hostBypass.snap(store.current(*hostBypassParameter) != 0);
+        hostBypassDelay.reset();
+    }
+
     void updateTail() { tail.store(nodes.tailSamples(), std::memory_order_relaxed); }
 
     bool process(const ProcessData& data) {
@@ -233,6 +241,7 @@ bool Engine::setImpulse(std::string_view resource, std::shared_ptr<const Impulse
 
 void Engine::activate(double sampleRate, int maxFrames) { impl->activate(sampleRate, maxFrames); }
 void Engine::deactivate() { impl->deactivate(); }
+void Engine::reset() { impl->reset(); }
 bool Engine::setSubscribed(std::string_view stream, bool subscribed) { return impl->setSubscribed(stream, subscribed); }
 void Engine::readStreams(double seconds, const std::function<void(const Stream&, const StreamData&)>& receive) {
     impl->readStreams(seconds, receive);

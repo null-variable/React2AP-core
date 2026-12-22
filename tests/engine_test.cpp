@@ -1910,3 +1910,20 @@ TEST_CASE("the audio thread never sees half of a restored state") {
     message.join();
     CHECK(largestDifference(out, constant(160000, 0.5f, 0.5f)) < 1e-5f);
 }
+
+TEST_CASE("a reset engine sounds like a new one") {
+    auto d = busyGraph();
+    d.nodes += "," + node("room", "reverb") + "," + node("loop", "delay", R"("feedback":{"const":80})");
+    d.edges += "," + edge("mix:out", "room:in") + "," + edge("room:out", "output_main:in") + "," + edge("mix:out", "loop:in") +
+               "," + edge("loop:out", "output_main:in");
+    const auto input = noise(9000);
+    const auto engine = makeEngine(d);
+    engine->activate(48000, 512);
+    const auto first = run(*engine, input, 512);
+    allocations = 0;
+    countAllocations = true;
+    engine->reset();
+    countAllocations = false;
+    CHECK(allocations == 0);
+    CHECK(largestDifference(run(*engine, input, 512), first) == 0);
+}

@@ -61,6 +61,8 @@ public:
     // have something new.
     void readStreams(double seconds, const std::function<void(const Stream&, const StreamData&)>& receive);
 
+    // Audio thread, while active. Forgets all sound, as after activate.
+    void reset();
     // Audio thread. Returns true when the host may stop calling until there is input again.
     bool process(const ProcessData& data);
 
