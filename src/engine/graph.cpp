@@ -9,9 +9,10 @@
 #include <unordered_set>
 #include <utility>
 
-#include "choc/text/choc_JSON.h"
 #include "engine/catalog.h"
 #include "engine/graph_check.h"
+#include "engine/json.h"
+#include "engine/semver.h"
 
 namespace react2ap {
 namespace {
@@ -20,7 +21,6 @@ using choc::value::ValueView;
 
 constexpr size_t maxFileBytes = 4 * 1024 * 1024;
 constexpr size_t maxParameters = 2048;
-constexpr int maxJsonDepth = 64;
 constexpr int supportedMajor = 1;
 constexpr int supportedMinor = 0;
 
@@ -33,51 +33,10 @@ bool isIdentifier(const std::string& text) {
     return matches(text, pattern);
 }
 
-bool isSemver(const std::string& text) {
-    static const std::regex pattern(
-        R"((0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)");
-    return matches(text, pattern);
-}
-
-// The three numbers of a valid semver string.
-std::array<int, 3> versionNumbers(const std::string& text) {
-    std::array<int, 3> numbers{};
-    size_t position = 0;
-    for (auto& n : numbers) {
-        size_t used = 0;
-        n = std::stoi(text.substr(position), &used);
-        position += used + 1;
-    }
-    return numbers;
-}
-
 bool isUnit(const std::string& text) {
     static const std::set<std::string> units{"Hz",    "dB",    "ms",      "s",  "%", "semitones",
                                              "cents", "ratio", "samples", "bpm"};
     return units.contains(text);
-}
-
-// choc recurses per nesting level, stops at the first NUL and ignores text after the document, so
-// those cases are rejected here first. Returns null when the text is safe to parse.
-const char* findStructuralProblem(std::string_view json) {
-    int depth = 0;
-    bool inString = false, ended = false;
-    for (size_t i = 0; i < json.size(); ++i) {
-        const char c = json[i];
-        if (c == '\0') return "The file contains a NUL character";
-        if (inString) {
-            if (c == '\\') ++i;
-            else if (c == '"') inString = false;
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
-        if (ended) return "Unexpected text after the end of the document";
-        if (c == '"') inString = true;
-        if (c == '{' || c == '[')
-            if (++depth > maxJsonDepth) return "The document is nested too deeply";
-        if ((c == '}' || c == ']') && --depth == 0) ended = true;
-    }
-    return nullptr;
 }
 
 std::string joinPath(const std::string& path, std::string_view key) {
@@ -218,16 +177,10 @@ private:
 
     void readDocument(std::string_view json) {
         if (json.size() > maxFileBytes) return fail("E_SCHEMA", "", "The file is larger than 4 MB");
-        if (const auto* problem = findStructuralProblem(json)) return fail("E_SCHEMA", "", problem);
-
-        choc::value::Value root;
-        try {
-            // choc ignores the length of a string_view and reads up to a NUL, so it gets a copy that has one.
-            root = choc::json::parse(std::string(json));
-        } catch (const std::exception& e) {  // Syntax errors and duplicate keys.
-            return fail("E_SCHEMA", "", std::string("Invalid JSON: ") + e.what());
-        }
-        readRoot(root.getView());
+        std::string message;
+        const auto root = parseJson(json, message);
+        if (!root) return fail("E_SCHEMA", "", message);
+        readRoot(root->getView());
     }
 
     void readRoot(const ValueView& root) {
