@@ -72,6 +72,40 @@ Bytes aiff(const std::vector<int16_t>& samples) {
     return b;
 }
 
+// 16-bit mono at 48 kHz, in one uncompressed frame. Takes 16 to 256 samples.
+Bytes flac(const std::vector<int16_t>& samples) {
+    const auto count = static_cast<uint32_t>(samples.size());
+    Bytes b;
+    b.text("fLaC");
+    b.big(0x80000000u | 34, 4);  // The last metadata block, with the stream info.
+    b.big(count, 2);
+    b.big(count, 2);
+    b.big(0, 3);
+    b.big(0, 3);
+    b.big(48000u << 12 | 15u << 4, 4);  // Rate, one channel, 16 bits.
+    b.big(count, 4);
+    for (int i = 0; i < 4; ++i) b.big(0, 4);  // No MD5.
+
+    const auto frame = b.data.size();
+    const auto checksum = [&](uint32_t polynomial, int bits) {
+        uint32_t crc = 0;
+        for (size_t i = frame; i < b.data.size(); ++i) {
+            crc ^= static_cast<uint32_t>(b.data[i]) << (bits - 8);
+            for (int bit = 0; bit < 8; ++bit) crc = (crc << 1) ^ (crc >> (bits - 1) & 1 ? polynomial : 0);
+            crc &= (1u << bits) - 1;
+        }
+        b.big(crc, bits / 8);
+    };
+    b.big(0xFFF86A08, 4);  // 48 kHz, mono, 16 bits, with the length in one byte.
+    b.big(0, 1);
+    b.big(count - 1, 1);
+    checksum(0x07, 8);
+    b.big(0x02, 1);  // Samples as they are.
+    for (const auto sample : samples) b.big(static_cast<uint16_t>(sample), 2);
+    checksum(0x8005, 16);
+    return b;
+}
+
 Impulse mono(std::vector<float> samples, double sampleRate = 48000) {
     Impulse out;
     out.channels = {std::move(samples)};
@@ -108,6 +142,17 @@ TEST_CASE("impulse files are decoded") {
     REQUIRE(apple);
     CHECK(apple->sampleRate == 48000);
     CHECK(apple->channels == std::vector<std::vector<float>>{{0.5f, -0.25f, 0}});
+
+    std::vector<int16_t> samples(16);
+    samples[0] = 16384;
+    samples[15] = -8192;
+    const auto packed = decodeImpulse(flac(samples).data, message);
+    REQUIRE(packed);
+    CHECK(packed->sampleRate == 48000);
+    std::vector<float> wanted(16);
+    wanted[0] = 0.5f;
+    wanted[15] = -0.25f;
+    CHECK(packed->channels == std::vector<std::vector<float>>{wanted});
 }
 
 TEST_CASE("impulse files that cannot be used give a reason") {
