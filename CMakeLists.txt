@@ -62,6 +62,7 @@ add_library(react2ap_engine STATIC
   src/dsp/fft.cpp
   src/engine/catalog.cpp
   src/engine/catalog_json.cpp
+  src/engine/checksum.cpp
   src/engine/engine.cpp
   src/engine/graph.cpp
   src/engine/graph_check.cpp
