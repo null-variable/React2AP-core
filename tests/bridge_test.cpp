@@ -45,6 +45,8 @@ struct Screen {
     Session session{*engine, "."};
     std::vector<std::string> sent;
     std::string edits;  // What the host was told.
+    ScreenSize asked;                   // For the window.
+    std::optional<ScreenSize> granted;  // Empty when the host refuses.
     std::optional<Bridge> bridge;
 
     Screen() {
@@ -53,7 +55,11 @@ struct Screen {
                                        [this](size_t i) { edits += "begin" + std::to_string(i) + " "; },
                                        [this](size_t i, double) { edits += "set" + std::to_string(i) + " "; },
                                        [this](size_t i) { edits += "end" + std::to_string(i) + " "; },
-                                       [this] { edits += "state "; }});
+                                       [this] { edits += "state "; },
+                                       [this](ScreenSize wanted) -> std::optional<ScreenSize> {
+                                           asked = wanted;
+                                           return granted;
+                                       }});
     }
 
     void connect() {
@@ -107,6 +113,32 @@ TEST_CASE("the parser agrees with the contract's example messages") {
         const auto* error = std::get_if<MessageError>(&result);
         CHECK((error ? error->code : "") == (example["code"].isString() ? textOf(example["code"]) : ""));
     }
+}
+
+TEST_CASE("the screen asks for the size of its window") {
+    Screen screen;
+    screen.connect();
+    screen.granted = {{800, 500}};
+    screen.say(call(1, "ui.resize", R"("width":900.4,"height":500)"));
+    CHECK(screen.asked == ScreenSize{900, 500});
+    const auto answer = screen.only();
+    CHECK(textOf(answer["t"]) == "result");
+    CHECK(answer["value"]["width"].getWithDefault<int64_t>(0) == 800);
+    CHECK(answer["value"]["height"].getWithDefault<int64_t>(0) == 500);
+
+    screen.asked = {};
+    for (const auto* args : {R"("width":900)", R"("width":0,"height":500)", R"("width":-1,"height":500)",
+                             R"("width":"900","height":500)", R"("width":900,"height":500,"depth":1)"}) {
+        CAPTURE(args);
+        screen.say(call(2, "ui.resize", args));
+        CHECK(screen.error() == "E_BAD_ARGS 2");
+    }
+    CHECK(screen.asked == ScreenSize{});
+
+    screen.granted.reset();
+    screen.say(call(3, "ui.resize", R"("width":1e300,"height":0.1)"));
+    CHECK(screen.asked == ScreenSize{65535, 1});
+    CHECK(screen.error() == "E_HOST_REFUSED 3");
 }
 
 TEST_CASE("messages that are too large or no JSON are refused") {

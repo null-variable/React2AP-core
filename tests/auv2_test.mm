@@ -12,6 +12,7 @@
 
 #include "clap_host.h"
 #include "doctest/doctest.h"
+#include "test_view.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -152,9 +153,9 @@ public:
 
     AudioUnit unit = nullptr;
     OSStatus opened = noErr;
+    fs::path folder;
 
 private:
-    fs::path folder;
     float level = 0;
 };
 
@@ -254,6 +255,19 @@ TEST_CASE("the auv2 view shows the plugin's screen") {
         CHECK(view.subviews.count == 0);
         [view setFrame:NSMakeRect(0, 0, 640, 400)];
         [view release];
+    }
+}
+
+TEST_CASE("the screen changes the size of the auv2 view") {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        AuHost au(leveled().json());
+        REQUIRE(au.opened == noErr);
+        writeResizingPage(au.folder / "React2AP.component");
+        NSView* view = au.makeView();
+        REQUIRE(view.subviews.count == 1);
+        CHECK(runUntil([&] { return NSEqualSizes(view.frame.size, NSMakeSize(800, 500)); }));
+        CHECK(NSEqualSizes(view.subviews.firstObject.frame.size, NSMakeSize(800, 500)));
     }
 }
 

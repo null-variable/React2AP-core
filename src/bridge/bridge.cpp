@@ -1,6 +1,7 @@
 #include "bridge/bridge.h"
 
 #include <algorithm>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -129,6 +130,14 @@ public:
         fail("E_BAD_ARGS", std::string("Argument '") + name + "' has to be a string");
     }
 
+    // In whole pixels.
+    uint32_t length(const char* name) const {
+        const auto found = value(name);
+        if (const auto* number = std::get_if<double>(&found); number && *number > 0)
+            return static_cast<uint32_t>(std::clamp(std::round(*number), 1.0, 65535.0));
+        fail("E_BAD_ARGS", std::string("Argument '") + name + "' has to be a number above 0");
+    }
+
 private:
     const choc::value::Value& args;
 };
@@ -255,6 +264,12 @@ std::string Bridge::call(const CallMessage& content) {
         if (!session.resetResource(id)) fail("E_UNKNOWN_RESOURCE", "There is no resource '" + id + "' that can be chosen");
         callbacks.stateChanged();
         return resourceJson(static_cast<size_t>(engine.graph().findResource(id) - engine.graph().resources.data()));
+    }
+    if (content.method == "ui.resize") {
+        const Arguments args(content.args, {"width", "height"});
+        const auto size = callbacks.resize({args.length("width"), args.length("height")});
+        if (!size) fail("E_HOST_REFUSED", "The host does not change the size of the window");
+        return R"({"width":)" + std::to_string(size->width) + R"(,"height":)" + std::to_string(size->height) + "}";
     }
     fail("E_UNKNOWN_METHOD", "Unknown method '" + content.method + "'");
 }

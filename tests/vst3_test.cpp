@@ -53,8 +53,6 @@ public:
 
     VST3::Hosting::Module::Ptr module;
     std::string error;
-
-private:
     fs::path folder;
 };
 
@@ -138,10 +136,7 @@ public:
         return component->setState(&stream) == kResultOk;
     }
 
-private:
     Bundle bundle;  // Unloaded after everything that comes from it.
-
-public:
     std::vector<VST3::Hosting::ClassInfo> classes;
     Steinberg::IPtr<Vst::IComponent> component;
     Steinberg::IPtr<Vst::IAudioProcessor> processor;
@@ -220,6 +215,48 @@ TEST_CASE("vst3 latency") {
 }
 
 #if defined(__APPLE__)
+namespace {
+
+// Gives the view the size it asks for. Lives on the stack, so it does not count references.
+class Frame final : public Steinberg::IPlugFrame {
+public:
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView* view, Steinberg::ViewRect* size) override {
+        ++requests;
+        return accepts ? view->onSize(size) : Steinberg::kResultFalse;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** object) override {
+        *object = nullptr;
+        return Steinberg::kNoInterface;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+    Steinberg::uint32 PLUGIN_API release() override { return 1; }
+
+    int requests = 0;
+    bool accepts = true;
+};
+
+}  // namespace
+
+TEST_CASE("the screen changes the size of the vst3 view") {
+    const TestView parent;
+    Frame frame;
+    Vst3Host host(leveled().json());
+    writeResizingPage(host.bundle.folder / "React2AP.vst3");
+    auto view = Steinberg::owned(host.controller->createView(Vst::ViewType::kEditor));
+    REQUIRE(view);
+    REQUIRE(view->setFrame(&frame) == kResultOk);
+    Steinberg::ViewRect size;  // The wrapper opens the view at the size the host asked about.
+    REQUIRE(view->getSize(&size) == kResultOk);
+    REQUIRE(view->attached(parent.handle(), Steinberg::kPlatformTypeNSView) == kResultOk);
+    SUBCASE("when the host agrees") {}
+    SUBCASE("but not when the host refuses") { frame.accepts = false; }
+    CHECK(runUntil([&] { return frame.requests == 1; }));
+    CHECK(parent.childWidth() == (frame.accepts ? 800 : 640));
+    CHECK(parent.childHeight() == (frame.accepts ? 500 : 400));
+    view->setFrame(nullptr);
+    view->removed();
+}
+
 TEST_CASE("the vst3 view shows the plugin's screen") {
     const TestView parent;
     Vst3Host host(leveled().json());

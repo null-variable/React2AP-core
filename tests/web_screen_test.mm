@@ -4,8 +4,10 @@
 #include <fstream>
 #include <string>
 
+#include "bridge/screen.h"
 #include "clap_host.h"
 #include "doctest/doctest.h"
+#include "formats/clap_plugin.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -135,6 +137,55 @@ TEST_CASE("the plugin's window keeps to the sizes of the graph") {
         REQUIRE(window.open());
         REQUIRE(gui->get_size(host.plugin, &width, &height));
         CHECK(width == 1600);
+    }
+}
+
+TEST_CASE("the screen changes the size of the plugin's window") {
+    @autoreleasepool {
+        Host host(replaceAll(leveled().json(), R"("aspectRatio":null)", R"("aspectRatio":[16,10])"));
+        Window window(host);
+        const auto* gui = window.gui;
+        const auto* calls = host.extension<ScreenExtension>(screenExtension);
+        REQUIRE(window.open());
+        // Takes the place of the page, to see the answers.
+        std::string answer;
+        REQUIRE(calls->open(host.plugin, &answer, [](void* context, const char* text, size_t size) {
+            static_cast<std::string*>(context)->assign(text, size);
+        }));
+        const auto say = [&](const std::string& text) { calls->receive(host.plugin, text.data(), text.size()); };
+        say(R"({"v":1,"t":"ready","protocol":"1.0","sdk":"1.0.0"})");
+        const auto ask = [&](int width, int height) {
+            say(R"({"v":1,"t":"call","req":1,"method":"ui.resize","args":{"width":)" + std::to_string(width) +
+                R"(,"height":)" + std::to_string(height) + "}}");
+        };
+        const auto shown = [&] { return window.window.contentView.subviews.firstObject.frame.size; };
+
+        ask(800, 500);
+        CHECK(answer.find("E_HOST_REFUSED") != std::string::npos);
+        CHECK(NSEqualSizes(shown(), NSMakeSize(640, 400)));
+
+        // A host that only agrees. It is asked for a size that fits the graph.
+        ScreenSize asked;
+        host.resize = [&](uint32_t width, uint32_t height) {
+            asked = {width, height};
+            return true;
+        };
+        ask(800, 900);
+        CHECK(asked == ScreenSize{800, 500});
+        CHECK(answer.find(R"("value":{"width":800,"height":500})") != std::string::npos);
+        CHECK(NSEqualSizes(shown(), NSMakeSize(800, 500)));
+
+        // The size it has already needs no host.
+        asked = {};
+        ask(800, 500);
+        CHECK(asked == ScreenSize{});
+        CHECK(answer.find(R"("width":800)") != std::string::npos);
+
+        // A host that has less room.
+        host.resize = [&](uint32_t, uint32_t) { return gui->set_size(host.plugin, 960, 600); };
+        ask(1600, 1000);
+        CHECK(answer.find(R"("value":{"width":960,"height":600})") != std::string::npos);
+        CHECK(NSEqualSizes(shown(), NSMakeSize(960, 600)));
     }
 }
 

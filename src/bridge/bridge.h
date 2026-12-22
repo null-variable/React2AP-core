@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "bridge/message.h"
+#include "bridge/screen.h"
 #include "engine/engine.h"
 #include "engine/session.h"
 
@@ -36,6 +37,8 @@ struct BridgeCallbacks {
     std::function<void(size_t, double)> changeValue;  // The engine already has the value.
     std::function<void(size_t)> endEdit;
     std::function<void()> stateChanged;  // Something other than a parameter that is saved.
+    // Returns the size the window has afterwards, or nothing when the host refuses.
+    std::function<std::optional<ScreenSize>(ScreenSize)> resize;
 };
 
 class Bridge {

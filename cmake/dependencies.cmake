@@ -42,12 +42,15 @@ if(APPLE)
 endif()
 
 # clap-wrapper (MIT): turns the CLAP plugin into other formats. 0.18.0
+# The patch sets the main thread of the VST3 wrapper, which never does so itself. Without it, a request
+# for a window size always counts as accepted, even when the host refuses.
 set(CLAP_SDK_ROOT ${clap_SOURCE_DIR})
 set(VST3_SDK_ROOT ${vst3sdk_SOURCE_DIR})
 CPMAddPackage(
   NAME clap_wrapper
   GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
   GIT_TAG c3a2531a5e66572b4246fc64271e2103d0de37bb
+  PATCHES ${CMAKE_CURRENT_LIST_DIR}/patches/clap-wrapper-vst3-main-thread.patch
   EXCLUDE_FROM_ALL YES
   SYSTEM YES
 )

@@ -9,6 +9,7 @@
 
 #include "clap_host.h"
 #include "doctest/doctest.h"
+#include "test_view.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -23,20 +24,31 @@ std::string graphJson() {
     return d.json();
 }
 
+// Stays until the tests end, because the screen's files are read when it opens.
+struct Folder {
+    ~Folder() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    const fs::path path = fs::temp_directory_path() / ("react2ap-auv3-" + std::to_string(getpid()));
+};
+
+const fs::path& bundleFolder() {
+    static const Folder folder;
+    return folder.path;
+}
+
 // Loaded once: another copy would bring classes of the same names.
 Class principalClass() {
     static const Class loaded = [] {
         const auto built = fs::path(REACT2AP_AUV3_BINARY).parent_path().parent_path().parent_path();
-        const auto folder = fs::temp_directory_path() / ("react2ap-auv3-" + std::to_string(getpid()));
-        const auto path = folder / built.filename();
-        fs::create_directories(folder);
+        const auto path = bundleFolder() / built.filename();
+        fs::create_directories(bundleFolder());
         fs::copy(built, path, fs::copy_options::recursive);
         fs::create_directories(path / "Contents" / "Resources");
         std::ofstream(path / "Contents" / "Resources" / "graph.json", std::ios::binary) << graphJson();
         void* library = dlopen((path / fs::relative(REACT2AP_AUV3_BINARY, built)).c_str(), RTLD_LOCAL | RTLD_NOW);
         const std::string problem = library ? "" : dlerror();
-        std::error_code ignored;
-        fs::remove_all(folder, ignored);
         REQUIRE_MESSAGE(library, problem);
         return NSClassFromString(@"React2APViewController");
     }();
@@ -163,6 +175,29 @@ TEST_CASE("the auv3 view shows the plugin's screen") {
             CHECK(view.subviews.count == 0);
         }
         [window close];
+    }
+}
+
+TEST_CASE("the screen changes the size of the auv3 view") {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        Auv3Host au;
+        const auto bundle = bundleFolder() / fs::path(REACT2AP_AUV3_BINARY).parent_path().parent_path().parent_path().filename();
+        writeResizingPage(bundle);
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1000, 700)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        NSView* view = au.controller.view;
+        [window.contentView addSubview:view];
+        CHECK(runUntil([&] { return NSEqualSizes(au.controller.preferredContentSize, NSMakeSize(800, 500)); }));
+        CHECK(NSEqualSizes(view.frame.size, NSMakeSize(800, 500)));
+        REQUIRE(view.subviews.count == 1);
+        CHECK(NSEqualSizes(view.subviews.firstObject.frame.size, NSMakeSize(800, 500)));
+        [view removeFromSuperview];
+        [window close];
+        fs::remove_all(bundle / "Contents" / "Resources" / "ui");
     }
 }
 

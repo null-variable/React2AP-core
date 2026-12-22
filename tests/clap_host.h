@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,6 +70,13 @@ public:
                                                    [](const clap_host_t*, clap_id, clap_param_clear_flags) {},
                                                    [](const clap_host_t* h) { ++of(h).flushRequests; }};
             static const clap_host_state_t state{[](const clap_host_t* h) { ++of(h).dirty; }};
+            static const clap_host_gui_t gui{[](const clap_host_t*) {},
+                                             [](const clap_host_t* h, uint32_t width, uint32_t height) {
+                                                 return of(h).resize && of(h).resize(width, height);
+                                             },
+                                             [](const clap_host_t*) { return false; }, [](const clap_host_t*) { return false; },
+                                             [](const clap_host_t*, bool) {}};
+            if (!std::strcmp(id, CLAP_EXT_GUI)) return &gui;
             if (!std::strcmp(id, CLAP_EXT_STATE)) return &state;
             if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &latency;
             if (!std::strcmp(id, CLAP_EXT_LOG)) return &log;
@@ -193,6 +201,7 @@ public:
     std::vector<std::pair<uint16_t, clap_id>> sentEvents;    // Types and parameters.
     std::vector<double> sentValues;                          // Of the value events.
     std::string logged;
+    std::function<bool(uint32_t width, uint32_t height)> resize;  // Refuses while empty.
     fs::path folder;  // The plugin's bundle.
 
 private:

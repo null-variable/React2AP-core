@@ -1,0 +1,13 @@
+diff --git a/src/wrapasvst3.cpp b/src/wrapasvst3.cpp
+index a329f43..f172258 100644
+--- a/src/wrapasvst3.cpp
++++ b/src/wrapasvst3.cpp
+@@ -684,6 +684,8 @@ IPlugView *PLUGIN_API ClapAsVst3::createView(FIDString /*name*/)
+   // [main-thread] -- must not run while the Linux helper thread is inside this
+   // plug-in's idle. \see _mainThreadLock
+   std::lock_guard<std::recursive_mutex> mainThreadGuard(_mainThreadLock);
++  // gui_request_resize() asks the host right away on this thread, and otherwise only later.
++  _main_thread_id = std::this_thread::get_id();
+   if (_plugin->_ext._gui)
+   {
+     clearContextMenu();

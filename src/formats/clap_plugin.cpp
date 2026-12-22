@@ -171,7 +171,27 @@ private:
                                            if (!spec.automatable) markDirty();
                                            restartIfNeeded();
                                        },
-                                       [push](size_t i) { push(Edit::Kind::end, i, 0); }, [this] { markDirty(); }});
+                                       [push](size_t i) { push(Edit::Kind::end, i, 0); }, [this] { markDirty(); },
+                                       [this](ScreenSize wanted) { return requestSize(wanted); }});
+    }
+
+    std::optional<ScreenSize> requestSize([[maybe_unused]] ScreenSize wanted) {
+#if defined(__APPLE__)
+        if (!web) return {};
+        const auto size = fitScreen(ui(), wanted);
+        if (size == windowSize_) return size;
+        const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI);
+        hostChoseSize = false;
+        if (!hostGui || !hostGui->request_resize(host, size.width, size.height) || !web) return {};
+        // A host that agrees need not call set_size().
+        if (!hostChoseSize) {
+            windowSize_ = size;
+            web->setSize(size);
+        }
+        return windowSize_;
+#else
+        return {};
+#endif
     }
 
     void markDirty() {
@@ -434,6 +454,7 @@ private:
     static bool resizeWindow(const clap_plugin_t* p, uint32_t width, uint32_t height) {
         auto& me = self(p);
         if (!me.web) return false;
+        me.hostChoseSize = true;
         me.windowSize_ = fitScreen(me.ui(), {width, height});
         me.web->setSize(me.windowSize_);
         return me.windowSize_ == ScreenSize{width, height};
@@ -656,6 +677,7 @@ private:
 #if defined(__APPLE__)
     std::unique_ptr<WebScreen> web;  // Only while the window is open.
     ScreenSize windowSize_;
+    bool hostChoseSize = false;  // Since the last request for a size.
 #endif
     std::optional<Bridge> bridge;  // Last, because it uses the members above until its end.
 };
