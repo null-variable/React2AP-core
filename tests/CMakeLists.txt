@@ -40,6 +40,16 @@ if(APPLE)
   target_link_libraries(react2ap_tests PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
   add_dependencies(react2ap_tests react2ap_auv2)
   target_compile_definitions(react2ap_tests PRIVATE REACT2AP_AUV2_BINARY="$<TARGET_FILE:react2ap_auv2>")
+
+  # The extension itself is a program, which cannot be loaded into the tests.
+  add_library(react2ap_auv3_module MODULE)
+  target_link_libraries(react2ap_auv3_module PRIVATE react2ap_auv3_objects react2ap_wrapped_entry)
+  set_target_properties(react2ap_auv3_module PROPERTIES BUNDLE ON LINKER_LANGUAGE CXX)
+  target_sources(react2ap_tests PRIVATE auv3_test.mm)
+  set_source_files_properties(auv3_test.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(react2ap_tests PRIVATE "-framework AVFoundation" "-framework CoreAudioKit")
+  add_dependencies(react2ap_tests react2ap_auv3_module)
+  target_compile_definitions(react2ap_tests PRIVATE REACT2AP_AUV3_BINARY="$<TARGET_FILE:react2ap_auv3_module>")
 endif()
 target_include_directories(react2ap_tests PRIVATE .)
 target_compile_definitions(react2ap_tests PRIVATE

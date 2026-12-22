@@ -136,6 +136,47 @@ if(APPLE)
   set_target_properties(react2ap_auv2 PROPERTIES
     OUTPUT_NAME React2AP BUNDLE ON BUNDLE_EXTENSION component
     MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/src/formats/auv2/Info.plist)
+
+  # The same as AUv3: an extension inside an app. target_add_auv3_wrapper would also need Xcode.
+  set(auv3_files ${PROJECT_SOURCE_DIR}/src/formats/auv3)
+  set(auv3_sources
+    ${auv2_wrapper}/wrapasauv3.mm
+    ${auv2_wrapper}/detail/auv3/auv3_audiounit.mm
+    ${auv2_wrapper}/detail/auv3/auv3_channellayout.mm
+    ${auv2_wrapper}/detail/auv3/auv3_parameters.mm
+    ${auv2_wrapper}/detail/auv3/process.mm
+  )
+  add_library(react2ap_auv3_objects OBJECT ${auv3_sources} ${auv2_wrapper}/detail/os/macos.mm)
+  set_source_files_properties(${auv3_sources} PROPERTIES COMPILE_OPTIONS "-Wno-shadow;-fno-char8_t")
+  target_compile_options(react2ap_auv3_objects PRIVATE -fobjc-arc -fapplication-extension)
+  target_include_directories(react2ap_auv3_objects PRIVATE ${auv3_files} ${auv2_wrapper})
+  target_link_libraries(react2ap_auv3_objects
+    PRIVATE clap clap-wrapper-compile-options
+    PUBLIC clap-wrapper-extensions clap-wrapper-shared-detail
+      "-framework AppKit" "-framework AudioToolbox" "-framework AVFoundation" "-framework CoreAudio"
+      "-framework CoreAudioKit" "-framework CoreMIDI" "-framework Foundation")
+
+  add_executable(react2ap_auv3 MACOSX_BUNDLE)
+  target_link_libraries(react2ap_auv3 PRIVATE react2ap_auv3_objects react2ap_wrapped_entry)
+  target_link_options(react2ap_auv3 PRIVATE -fapplication-extension -e _NSExtensionMain)
+  set_target_properties(react2ap_auv3 PROPERTIES
+    OUTPUT_NAME React2AP BUNDLE_EXTENSION appex LINKER_LANGUAGE CXX
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/React2AP.app/Contents/PlugIns
+    MACOSX_BUNDLE_INFO_PLIST ${auv3_files}/Extension.plist)
+  # Only a sandboxed extension is registered. Signing again with --preserve-metadata=entitlements keeps this.
+  add_custom_command(TARGET react2ap_auv3 POST_BUILD VERBATIM COMMAND
+    codesign -s - -f --entitlements ${auv3_files}/Extension.entitlements $<TARGET_BUNDLE_DIR:react2ap_auv3>)
+
+  add_executable(react2ap_auv3_app MACOSX_BUNDLE ${auv3_files}/app.mm)
+  target_compile_options(react2ap_auv3_app PRIVATE -fobjc-arc)
+  target_link_libraries(react2ap_auv3_app PRIVATE react2ap_options
+    "-framework AppKit" "-framework AudioToolbox" "-framework CoreServices")
+  add_dependencies(react2ap_auv3_app react2ap_auv3)
+  set_target_properties(react2ap_auv3_app PROPERTIES
+    OUTPUT_NAME React2AP LINK_DEPENDS $<TARGET_FILE:react2ap_auv3>
+    MACOSX_BUNDLE_INFO_PLIST ${auv3_files}/App.plist)
+  add_custom_command(TARGET react2ap_auv3_app POST_BUILD VERBATIM COMMAND
+    codesign -s - -f $<TARGET_BUNDLE_DIR:react2ap_auv3_app>)
 endif()
 
 # contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
