@@ -268,11 +268,15 @@ TEST_CASE("golden files") {
             std::ifstream(path, std::ios::binary).read(reinterpret_cast<char*>(wanted.data()), bytes);
             const size_t perVariant = actual.size() / variantCount(*block);
             for (size_t v = 0; v < variantCount(*block); ++v) {
-                float largest = 0;
-                for (size_t i = v * perVariant; i < (v + 1) * perVariant; ++i)
+                float largest = 0, peak = 1;
+                for (size_t i = v * perVariant; i < (v + 1) * perVariant; ++i) {
+                    peak = std::max(peak, std::fabs(wanted[i]));
                     if (const float difference = std::fabs(actual[i] - wanted[i]); !(difference <= largest)) largest = difference;
+                }
                 CAPTURE(v);
-                CHECK(largest <= 1e-5f);  // -100 dB.
+                // -100 dB, relative to the peak of sounds above full scale: rounding differs between
+                // processors with and without fused multiply-add, and grows with the level.
+                CHECK(largest <= 1e-5f * peak);
             }
         }
     }
