@@ -35,6 +35,12 @@ add_executable(react2ap_tests
 target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_clap_headers react2ap_doctest
   react2ap_vst3_hosting ${CMAKE_DL_LIBS})
 add_dependencies(react2ap_tests react2ap_clap react2ap_vst3)
+if(APPLE)
+  target_sources(react2ap_tests PRIVATE auv2_test.cpp)
+  target_link_libraries(react2ap_tests PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+  add_dependencies(react2ap_tests react2ap_auv2)
+  target_compile_definitions(react2ap_tests PRIVATE REACT2AP_AUV2_BINARY="$<TARGET_FILE:react2ap_auv2>")
+endif()
 target_include_directories(react2ap_tests PRIVATE .)
 target_compile_definitions(react2ap_tests PRIVATE
   REACT2AP_CONTRACTS_DIR="${PROJECT_SOURCE_DIR}/contracts"

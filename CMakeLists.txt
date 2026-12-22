@@ -110,6 +110,32 @@ target_link_libraries(react2ap_vst3 PRIVATE react2ap_wrapped_entry)
 target_add_vst3_wrapper(TARGET react2ap_vst3 OUTPUT_NAME React2AP WINDOWS_FOLDER_VST3 TRUE
   ASSET_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+# The same as AUv2. This does not use target_add_auv2_wrapper, which builds the ids of one plugin into
+# the binary. The files in src/formats/auv2 take the place of the ones it generates.
+if(APPLE)
+  guarantee_auv2sdk()
+  set(auv2_wrapper ${clap_wrapper_SOURCE_DIR}/src)
+  set(auv2_sources
+    ${auv2_wrapper}/wrapasauv2.cpp
+    ${auv2_wrapper}/detail/auv2/auv2_shared.mm
+    ${auv2_wrapper}/detail/auv2/parameter.cpp
+    ${auv2_wrapper}/detail/auv2/process.cpp
+    ${auv2_wrapper}/detail/auv2/wrappedview.mm
+    ${auv2_wrapper}/detail/os/macos.mm
+  )
+  add_library(react2ap_auv2 MODULE ${auv2_sources})
+  # The wrapper turns warnings into errors, and its code does not pass ours.
+  set_source_files_properties(${auv2_sources} PROPERTIES COMPILE_OPTIONS "-Wno-shadow;-fno-char8_t")
+  target_include_directories(react2ap_auv2 PRIVATE src/formats/auv2 ${auv2_wrapper})
+  target_link_libraries(react2ap_auv2 PRIVATE react2ap_wrapped_entry base-sdk-auv2 clap
+    clap-wrapper-extensions clap-wrapper-shared-detail clap-wrapper-compile-options
+    "-framework AppKit" "-framework AudioToolbox" "-framework CoreFoundation"
+    "-framework CoreMIDI" "-framework Foundation")
+  set_target_properties(react2ap_auv2 PROPERTIES
+    OUTPUT_NAME React2AP BUNDLE ON BUNDLE_EXTENSION component
+    MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/src/formats/auv2/Info.plist)
+endif()
+
 # contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
 # changing them; the tests fail while the committed file is out of date.
 add_executable(react2ap_write_catalog tools/write_catalog.cpp)

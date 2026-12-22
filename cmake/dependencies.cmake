@@ -30,6 +30,17 @@ CPMAddPackage(
   DOWNLOAD_ONLY YES
 )
 
+# AudioUnitSDK (Apache-2.0). 1.3.0, because 1.4.0 needs C++23.
+if(APPLE)
+  CPMAddPackage(
+    NAME AudioUnitSDK
+    GIT_REPOSITORY https://github.com/apple/AudioUnitSDK.git
+    GIT_TAG e789bc83ddc07cbf80e7bfaf84f1ade975287400
+    DOWNLOAD_ONLY YES
+  )
+  set(AUDIOUNIT_SDK_ROOT ${AudioUnitSDK_SOURCE_DIR})
+endif()
+
 # clap-wrapper (MIT): turns the CLAP plugin into other formats. 0.18.0
 set(CLAP_SDK_ROOT ${clap_SOURCE_DIR})
 set(VST3_SDK_ROOT ${vst3sdk_SOURCE_DIR})

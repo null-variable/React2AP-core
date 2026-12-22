@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The build tool replaces the identifier, names, versions and codes with those of the plugin. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>React2AP</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.react2ap.component</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>React2AP</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>AudioComponents</key>
+	<array>
+		<dict>
+			<key>name</key>
+			<string>React2AP: React2AP</string>
+			<key>description</key>
+			<string>React2AP</string>
+			<key>factoryFunction</key>
+			<string>React2APAudioUnitFactory</string>
+			<key>type</key>
+			<string>aufx</string>
+			<key>subtype</key>
+			<string>R2ap</string>
+			<key>manufacturer</key>
+			<string>R2ap</string>
+			<key>version</key>
+			<integer>0</integer>
+			<key>sandboxSafe</key>
+			<true/>
+		</dict>
+	</array>
+</dict>
+</plist>
