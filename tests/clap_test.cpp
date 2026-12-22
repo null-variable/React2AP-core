@@ -5,6 +5,7 @@
 
 #include "clap_host.h"
 #include "doctest/doctest.h"
+#include "formats/clap_plugin.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -130,6 +131,137 @@ TEST_CASE("a clap plugin with a damaged graph is silent and keeps its state") {
 }
 
 TEST_CASE("a clap binary without a readable graph offers no plugin") { CHECK(!Host("not json").plugin); }
+
+namespace {
+
+struct TestScreen {
+    explicit TestScreen(Host& newHost) : host(newHost), calls(host.extension<ScreenExtension>(screenExtension)) {
+        REQUIRE(calls->open(host.plugin, this, [](void* context, const char* text, size_t size) {
+            static_cast<TestScreen*>(context)->messages.emplace_back(text, size);
+        }));
+        say(R"({"v":1,"t":"ready","protocol":"1.0","sdk":"1.0.0"})");
+    }
+
+    void say(const std::string& text) { calls->receive(host.plugin, text.data(), text.size()); }
+    void set(const std::string& id, const std::string& value) {
+        say(R"({"v":1,"t":"param.set","id":")" + id + R"(","value":)" + value + "}");
+    }
+    std::string last() const { return messages.empty() ? "" : messages.back(); }
+    bool lastHas(const std::string& text) const { return last().find(text) != std::string::npos; }
+
+    Host& host;
+    const ScreenExtension* calls;
+    std::vector<std::string> messages;
+};
+
+constexpr uint16_t beginEvent = CLAP_EVENT_PARAM_GESTURE_BEGIN, valueEvent = CLAP_EVENT_PARAM_VALUE,
+                   endEvent = CLAP_EVENT_PARAM_GESTURE_END;
+
+}  // namespace
+
+TEST_CASE("edits on the screen reach the clap host as gestures") {
+    Host host(leveled().json());
+    TestScreen screen(host);
+    REQUIRE(screen.lastHas(R"("t":"hello")"));
+    CHECK(screen.lastHas(R"("host":{"name":"Test","version":"1","format":"clap")"));
+    CHECK(screen.lastHas(R"("audio":null)"));
+    const auto level = hashHostId("level");
+    const std::vector<std::pair<uint16_t, clap_id>> gesture{{beginEvent, level}, {valueEvent, level}, {endEvent, level}};
+
+    SUBCASE("while inactive") {
+        screen.set("level", "-30");
+        CHECK(host.flushRequests > 0);
+        host.flush();
+    }
+    SUBCASE("while active") {
+        host.activate();
+        CHECK(screen.lastHas(R"("audio":{"sampleRate":48000,"maxBlockSize":512,"latency":0})"));
+        screen.set("level", "-30");
+        host.run(1, 512, 512);
+    }
+    CHECK(host.sentEvents == gesture);
+    REQUIRE(host.sentValues.size() == 1);
+    CHECK(host.sentValues[0] == doctest::Approx(0.5));
+    CHECK(host.value("level") == doctest::Approx(0.5));
+    host.flush();
+    CHECK(host.sentEvents == gesture);
+}
+
+TEST_CASE("the clap host's changes reach the screen") {
+    Host host(leveled().json());
+    host.activate();
+    TestScreen screen(host);
+    host.run(1, 512, 512, {{0, "level", 0.5}});
+    screen.calls->update(host.plugin, 1.0 / 60);
+    CHECK(screen.lastHas(R"("t":"params","values":{"level":[-30,"-30.0 dB"]})"));
+    CHECK(host.sentEvents.empty());
+
+    const auto saved = host.save();
+    screen.messages.clear();
+    CHECK(host.load(saved));
+    REQUIRE(screen.messages.size() == 1);
+    CHECK(screen.lastHas(R"("t":"hello")"));
+    CHECK(!host.load("broken"));
+    CHECK(screen.lastHas("state.restoreFailed"));
+}
+
+TEST_CASE("closing the screen ends its edits") {
+    Host host(leveled().json());
+    const auto level = hashHostId("level");
+    TestScreen screen(host);
+    screen.say(R"({"v":1,"t":"param.begin","id":"level"})");
+    screen.calls->close(host.plugin);
+    host.flush();
+    CHECK(host.sentEvents == std::vector<std::pair<uint16_t, clap_id>>{{beginEvent, level}, {endEvent, level}});
+    const auto count = screen.messages.size();
+    screen.set("level", "-30");
+    screen.calls->update(host.plugin, 1);
+    CHECK(screen.messages.size() == count);
+    CHECK(host.value("level") == 1);
+
+    // The host may destroy the plugin with an edit still open.
+    TestScreen another(host);
+    another.say(R"({"v":1,"t":"param.begin","id":"level"})");
+}
+
+TEST_CASE("no edit is lost when the clap host takes few events") {
+    Host host(leveled().json());
+    TestScreen screen(host);
+    constexpr size_t edits = 1000;  // Three events each, more than the queue holds.
+    for (size_t i = 0; i < edits; ++i) screen.set("level", std::to_string(-static_cast<int>(i % 60)));
+    for (int i = 0; i < 100 && host.sentEvents.size() < 3 * edits; ++i) {
+        host.room = 100;
+        host.callbackRequests = host.flushRequests = 0;
+        host.flush();
+        if (host.sentEvents.size() == 3 * edits) break;
+        REQUIRE(host.callbackRequests > 0);
+        host.plugin->on_main_thread(host.plugin);
+        REQUIRE(host.flushRequests > 0);
+    }
+    REQUIRE(host.sentEvents.size() == 3 * edits);
+    REQUIRE(host.sentValues.size() == edits);
+    for (size_t i = 0; i < edits; ++i) {
+        REQUIRE(host.sentEvents[3 * i].first == beginEvent);
+        REQUIRE(host.sentEvents[3 * i + 2].first == endEvent);
+        REQUIRE(host.sentValues[i] == doctest::Approx(1 - static_cast<double>(i % 60) / 60));
+    }
+}
+
+TEST_CASE("the clap host learns that saved screen data has changed") {
+    Host host(leveled().json());
+    TestScreen screen(host);
+    screen.say(R"({"v":1,"t":"ui.set","data":{"tab":"eq"}})");
+    CHECK(host.dirty == 1);
+    CHECK(host.save().find("tab") != std::string::npos);
+}
+
+TEST_CASE("a clap plugin with a damaged graph opens no screen") {
+    Host host(replaceAll(leveled().json(), R"("type":"gain")", R"("type":"unknown")"));
+    const auto* calls = host.extension<ScreenExtension>(screenExtension);
+    CHECK(!calls->open(host.plugin, nullptr, [](void*, const char*, size_t) {}));
+    calls->update(host.plugin, 1);
+    calls->close(host.plugin);
+}
 
 TEST_CASE("clap reset") {
     Document d;

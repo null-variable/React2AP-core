@@ -11,9 +11,12 @@
 #include <utility>
 #include <vector>
 
+#include "bridge/bridge.h"
+#include "clapwrapper/wrapper_host.h"
 #include "engine/engine.h"
 #include "engine/parameter_text.h"
 #include "engine/session.h"
+#include "formats/edit_queue.h"
 
 namespace react2ap {
 namespace {
@@ -63,8 +66,16 @@ public:
         plugin.process = [](const clap_plugin_t* p, const clap_process_t* data) { return self(p).process(*data); };
         plugin.get_extension = [](const clap_plugin_t*, const char* id) { return extension(id); };
         plugin.on_main_thread = [](const clap_plugin_t* p) {
-            if (self(p).session) self(p).session->update();
+            guarded([&] {
+                if (self(p).session) self(p).session->update();
+                self(p).offerEdits();
+                return true;
+            });
         };
+    }
+
+    ~ClapPlugin() {
+        hostParams = nullptr;  // The bridge ends open edits, but the host must not be called any more.
     }
 
     const clap_plugin_t* interface() const { return &plugin; }
@@ -93,6 +104,7 @@ private:
         hostParams = hostExtension<clap_host_params_t>(CLAP_EXT_PARAMS);
         hostLatency = hostExtension<clap_host_latency_t>(CLAP_EXT_LATENCY);
         hostTail = hostExtension<clap_host_tail_t>(CLAP_EXT_TAIL);
+        hostState = hostExtension<clap_host_state_t>(CLAP_EXT_STATE);
 
         auto problem = bundle.problem;
         if (bundle.graph) {
@@ -122,7 +134,71 @@ private:
         outputsNow.resize(outputPorts.size());
         events.reserve(eventCapacity);
         session.emplace(*engine, bundle.resources, [this] { host->request_callback(host); });
+        connectBridge();
         return true;
+    }
+
+    HostInfo hostInfo() const {
+        const auto text = [](const char* s) { return s && *s ? std::optional<std::string>(s) : std::nullopt; };
+        const auto* wrapper = hostExtension<clap_wrapper_host_information_t>(CLAP_WRAPPER_HOST_INFORMATION);
+        if (!wrapper) return {text(host->name), text(host->version), "clap", offline};
+        // The version is the wrapper's own, so the real host's stays unknown.
+        const std::string flavor = wrapper->get_wrapper_flavor(host);
+        return {text(wrapper->get_underlying_host_name(host)), std::nullopt,
+                flavor == CLAP_WRAPPER_HOST_FLAVOR_AUV2 ? "au" : flavor, offline};
+    }
+
+    void connectBridge() {
+        const auto push = [this](Edit::Kind kind, size_t i, double value) {
+            edits.push({kind, i, value});
+            offerEdits();
+        };
+        bridge.emplace(*engine, *session, hostInfo(),
+                       BridgeCallbacks{[this](const std::string& text) {
+                                           if (sendToScreen) sendToScreen(screen, text.data(), text.size());
+                                       },
+                                       [push](size_t i) { push(Edit::Kind::begin, i, 0); },
+                                       [this, push](size_t i, double value) {
+                                           const auto& spec = engine->graph().parameters[i];
+                                           push(Edit::Kind::value, i, toHost(spec, value));
+                                           // Has no gesture, from which some hosts learn of a change.
+                                           if (!spec.automatable) markDirty();
+                                           restartIfNeeded();
+                                       },
+                                       [push](size_t i) { push(Edit::Kind::end, i, 0); }, [this] { markDirty(); }});
+    }
+
+    void markDirty() {
+        if (hostState) hostState->mark_dirty(host);
+    }
+
+    // Main thread. Has the host fetch the edits, in process() or flush().
+    void offerEdits() {
+        edits.moveWaiting();
+        if (hostParams && !edits.isEmpty()) hostParams->request_flush(host);
+    }
+
+    // Where the host takes events: the audio thread while active, otherwise the main thread.
+    void sendEdits(const clap_output_events_t* out) {
+        if (!out) return;
+        const bool done = edits.drain([&](const Edit& edit) {
+            const auto id = engine->graph().parameters[edit.parameter].hostId;
+            if (edit.kind == Edit::Kind::value) {
+                clap_event_param_value_t event{};
+                event.header = {sizeof event, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+                event.param_id = id;
+                event.note_id = event.port_index = event.channel = event.key = -1;
+                event.value = edit.value;
+                return out->try_push(out, &event.header);
+            }
+            const auto type = edit.kind == Edit::Kind::begin ? CLAP_EVENT_PARAM_GESTURE_BEGIN : CLAP_EVENT_PARAM_GESTURE_END;
+            clap_event_param_gesture_t event{};
+            event.header = {sizeof event, 0, CLAP_CORE_EVENT_SPACE_ID, static_cast<uint16_t>(type), 0};
+            event.param_id = id;
+            return out->try_push(out, &event.header);
+        });
+        // The rest has to be offered again, which only the main thread may do.
+        if (!done || edits.isOverflowing()) host->request_callback(host);
     }
 
     bool activate(double rate, uint32_t maxFrames) {
@@ -135,6 +211,7 @@ private:
         if (std::exchange(reportedLatency, latency) != latency && hostLatency) hostLatency->changed(host);
         reportedTail = engine->tailSamples();
         active = true;
+        bridge->setAudio({rate, static_cast<int>(std::min<uint32_t>(maxFrames, INT32_MAX)), latency});
         return true;
     }
 
@@ -177,6 +254,7 @@ private:
         }
         const bool idle = run(start, frames);
 
+        sendEdits(data.out_events);
         restartIfNeeded();
         if (const auto tail = engine->tailSamples(); std::exchange(reportedTail, tail) != tail && hostTail)
             hostTail->changed(host);
@@ -249,6 +327,7 @@ private:
         static constexpr clap_plugin_tail_t tail{[](const clap_plugin_t* p) {
             return self(p).engine ? static_cast<uint32_t>(std::min<int64_t>(self(p).engine->tailSamples(), INT32_MAX)) : 0;
         }};
+        static constexpr ScreenExtension screenCalls{openScreen, receiveFromScreen, updateScreen, closeScreen};
         static constexpr clap_plugin_render_t render{[](const clap_plugin_t*) { return false; }, setRenderMode};
         if (id == CLAP_EXT_PARAMS) return &params;
         if (id == CLAP_EXT_AUDIO_PORTS) return &audioPorts;
@@ -256,12 +335,52 @@ private:
         if (id == CLAP_EXT_LATENCY) return &latency;
         if (id == CLAP_EXT_TAIL) return &tail;
         if (id == CLAP_EXT_RENDER) return &render;
+        if (id == screenExtension) return &screenCalls;
         return nullptr;
+    }
+
+    static bool openScreen(const clap_plugin_t* p, void* context, void(CLAP_ABI* send)(void*, const char*, size_t)) {
+        auto& me = self(p);
+        if (!me.bridge || !send) return false;
+        closeScreen(p);
+        me.screen = context;
+        me.sendToScreen = send;
+        return true;
+    }
+
+    static void receiveFromScreen(const clap_plugin_t* p, const char* text, size_t size) {
+        auto& me = self(p);
+        if (!me.sendToScreen) return;
+        guarded([&] {
+            me.bridge->receive({text, size});
+            return true;
+        });
+    }
+
+    static void updateScreen(const clap_plugin_t* p, double seconds) {
+        auto& me = self(p);
+        if (!me.sendToScreen) return;
+        guarded([&] {
+            me.bridge->update(seconds);
+            return true;
+        });
+    }
+
+    static void closeScreen(const clap_plugin_t* p) {
+        auto& me = self(p);
+        if (!me.sendToScreen) return;
+        guarded([&] {
+            me.bridge->disconnect();
+            return true;
+        });
+        me.sendToScreen = nullptr;
+        me.screen = nullptr;
     }
 
     static bool setRenderMode(const clap_plugin_t* p, clap_plugin_render_mode mode) {
         auto& me = self(p);
         me.offline = mode == CLAP_RENDER_OFFLINE;
+        if (me.bridge) me.bridge->setOffline(me.offline);
         return guarded([&] {
             if (me.offline && me.session) me.session->finishLoading();
             return true;
@@ -323,12 +442,13 @@ private:
     }
 
     // On the audio thread while active, otherwise on the main thread.
-    static void flush(const clap_plugin_t* p, const clap_input_events_t* in, const clap_output_events_t*) {
+    static void flush(const clap_plugin_t* p, const clap_input_events_t* in, const clap_output_events_t* out) {
         auto& me = self(p);
-        if (!me.engine || !in) return;
-        const uint32_t count = in->size(in);
+        if (!me.engine) return;
+        const uint32_t count = in ? in->size(in) : 0;
         for (uint32_t i = 0; i < count; ++i)
             if (const auto change = me.readParameter(*in->get(in, i))) me.engine->parameters().set(change->first, change->second);
+        me.sendEdits(out);
         me.restartIfNeeded();
     }
 
@@ -390,6 +510,7 @@ private:
             if (me.offline) me.session->finishLoading();
             if (me.hostParams) me.hostParams->rescan(me.host, CLAP_PARAM_RESCAN_VALUES);
             me.restartIfNeeded();
+            me.bridge->stateRestored(readable ? std::nullopt : std::optional(message));
             return readable;
         });
     }
@@ -400,6 +521,7 @@ private:
     const clap_host_params_t* hostParams = nullptr;
     const clap_host_latency_t* hostLatency = nullptr;
     const clap_host_tail_t* hostTail = nullptr;
+    const clap_host_state_t* hostState = nullptr;
 
     std::unique_ptr<Engine> engine;  // Null without a usable graph.
     std::optional<Session> session;
@@ -420,6 +542,11 @@ private:
     double tempo = 120;
     std::optional<double> beat;
     int64_t reportedTail = 0;
+
+    EditQueue edits;
+    void* screen = nullptr;
+    void(CLAP_ABI* sendToScreen)(void* context, const char* text, size_t size) = nullptr;  // Null without a screen.
+    std::optional<Bridge> bridge;  // Last, because it uses the members above until its end.
 };
 
 }  // namespace

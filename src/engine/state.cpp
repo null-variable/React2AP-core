@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "engine/json.h"
+#include "engine/parameter_text.h"
 #include "engine/parameters.h"
 #include "engine/semver.h"
 
@@ -36,25 +37,6 @@ uint64_t getNumber(std::span<const std::byte> bytes, size_t position, size_t siz
 
 // ---- Writing
 
-// Not named quoted: for a std::string, that would find std::quoted.
-std::string jsonString(std::string_view text) { return choc::json::getEscapedQuotedString(text); }
-
-template <typename Number>
-std::string shortest(Number value) {
-    char buffer[32];
-    return {buffer, std::to_chars(buffer, buffer + sizeof buffer, value).ptr};
-}
-
-std::string parameterText(const Parameter& parameter, double value) {
-    switch (parameter.type) {
-        case ParamType::bool_: return value != 0 ? "true" : "false";
-        case ParamType::choice: return jsonString(parameter.options[static_cast<size_t>(value)]);
-        case ParamType::int_: return shortest(static_cast<int64_t>(value));
-        case ParamType::float_: break;
-    }
-    return shortest(static_cast<float>(value));
-}
-
 constexpr const char* kindNames[] = {"impulse", "sample", "wavetable"};
 
 std::string resourceText(const Resource& resource, const ResourceState& state) {
@@ -68,14 +50,14 @@ std::string resourceText(const Resource& resource, const ResourceState& state) {
         case ResourceSource::path: break;
     }
     return text + R"("path","name":)" + jsonString(state.name) + R"(,"path":)" + jsonString(state.path) + R"(,"size":)" +
-           shortest(state.size) + R"(,"sha256":")" + toHex(state.hash) + "\"}";
+           jsonNumber(state.size) + R"(,"sha256":")" + toHex(state.hash) + "\"}";
 }
 
 std::string bodyText(const Graph& graph, const PluginState& state, bool withUi) {
     auto text = R"({"plugin":{"id":)" + jsonString(graph.plugin.id) + R"(,"version":)" + jsonString(graph.plugin.version) +
                 R"(},"engine":")" REACT2AP_VERSION R"(","parameters":{)";
     for (size_t i = 0; i < graph.parameters.size(); ++i)
-        text += (i ? "," : "") + jsonString(graph.parameters[i].id) + ":" + parameterText(graph.parameters[i], state.parameters[i]);
+        text += (i ? "," : "") + jsonString(graph.parameters[i].id) + ":" + valueToJson(graph.parameters[i], state.parameters[i]);
     text += R"(},"resources":{)";
     for (size_t i = 0; i < graph.resources.size(); ++i)
         text += (i ? "," : "") + jsonString(graph.resources[i].id) + ":" + resourceText(graph.resources[i], state.resources[i]);

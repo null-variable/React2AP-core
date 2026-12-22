@@ -5,6 +5,7 @@
 #include <locale>
 #include <sstream>
 
+#include "engine/json.h"
 #include "engine/parameters.h"
 
 namespace react2ap {
@@ -99,6 +100,16 @@ std::optional<double> textToValue(const Parameter& p, std::string_view text) {
     const auto factor = factorOf(lower(trimmed(text.substr(end))), p.unit);
     if (!factor) return {};
     return constrainValue(p, value * *factor);
+}
+
+std::string valueToJson(const Parameter& parameter, double value) {
+    switch (parameter.type) {
+        case ParamType::bool_: return value != 0 ? "true" : "false";
+        case ParamType::choice: return jsonString(parameter.options[static_cast<size_t>(value)]);
+        case ParamType::int_: return jsonNumber(static_cast<int64_t>(value));
+        case ParamType::float_: break;
+    }
+    return jsonNumber(static_cast<float>(value));
 }
 
 }  // namespace react2ap

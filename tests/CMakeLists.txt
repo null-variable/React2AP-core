@@ -18,6 +18,7 @@ target_link_libraries(react2ap_vst3_hosting PUBLIC base-sdk-vst3 ${CMAKE_DL_LIBS
 add_executable(react2ap_tests
   main.cpp
   block_checks_test.cpp
+  bridge_test.cpp
   catalog_test.cpp
   checksum_test.cpp
   clap_test.cpp
@@ -32,7 +33,7 @@ add_executable(react2ap_tests
   state_test.cpp
   vst3_test.cpp
 )
-target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_clap_headers react2ap_doctest
+target_link_libraries(react2ap_tests PRIVATE react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest
   react2ap_vst3_hosting ${CMAKE_DL_LIBS})
 add_dependencies(react2ap_tests react2ap_clap react2ap_vst3)
 if(APPLE)

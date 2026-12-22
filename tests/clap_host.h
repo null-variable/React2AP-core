@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -66,7 +67,9 @@ public:
             static const clap_host_log_t log{[](const clap_host_t* h, clap_log_severity, const char* text) { of(h).logged = text; }};
             static const clap_host_params_t params{[](const clap_host_t* h, clap_param_rescan_flags) { ++of(h).rescans; },
                                                    [](const clap_host_t*, clap_id, clap_param_clear_flags) {},
-                                                   [](const clap_host_t*) {}};
+                                                   [](const clap_host_t* h) { ++of(h).flushRequests; }};
+            static const clap_host_state_t state{[](const clap_host_t* h) { ++of(h).dirty; }};
+            if (!std::strcmp(id, CLAP_EXT_STATE)) return &state;
             if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &latency;
             if (!std::strcmp(id, CLAP_EXT_LOG)) return &log;
             if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &params;
@@ -74,7 +77,7 @@ public:
         };
         host.request_restart = [](const clap_host_t* h) { ++of(h).restarts; };
         host.request_process = [](const clap_host_t*) {};
-        host.request_callback = [](const clap_host_t*) {};
+        host.request_callback = [](const clap_host_t* h) { ++of(h).callbackRequests; };
         if (factory->get_plugin_count(factory) == 0) return;
         plugin = factory->create_plugin(factory, &host, factory->get_plugin_descriptor(factory, 0)->id);
         REQUIRE(plugin);
@@ -134,15 +137,20 @@ public:
                                          [](const clap_input_events_t* list, uint32_t i) {
                                              return &(*static_cast<const decltype(events)*>(list->ctx))[i].header;
                                          }};
-            const clap_output_events_t none{nullptr, [](const clap_output_events_t*, const clap_event_header_t*) { return true; }};
+            const auto taken = outputEvents();
             float* inputs[] = {left.data() + start, right.data() + start};
             float* outputs[] = {out.data() + start, other.data() + start};
             const clap_audio_buffer_t inBuffer{inputs, nullptr, 2, 0, 0};
             clap_audio_buffer_t outBuffer{outputs, nullptr, 2, 0, 0};
-            const clap_process_t data{-1, frames, nullptr, &inBuffer, &outBuffer, 1, 1, &in, &none};
+            const clap_process_t data{-1, frames, nullptr, &inBuffer, &outBuffer, 1, 1, &in, &taken};
             status = plugin->process(plugin, &data);
         }
         return out;
+    }
+
+    void flush() {
+        const auto taken = outputEvents();
+        extension<clap_plugin_params_t>(CLAP_EXT_PARAMS)->flush(plugin, nullptr, &taken);
     }
 
     // In pieces, as some hosts do.
@@ -179,10 +187,31 @@ public:
     const clap_plugin_factory_t* factory = nullptr;
     const clap_plugin_t* plugin = nullptr;
     clap_process_status status = CLAP_PROCESS_ERROR;
-    int latencyChanges = 0, restarts = 0, rescans = 0;
+    int latencyChanges = 0, restarts = 0, rescans = 0, dirty = 0;
+    std::atomic<int> flushRequests{0}, callbackRequests{0};  // Also from other threads.
+    size_t room = SIZE_MAX;                                  // How many more events the host takes.
+    std::vector<std::pair<uint16_t, clap_id>> sentEvents;    // Types and parameters.
+    std::vector<double> sentValues;                          // Of the value events.
     std::string logged;
 
 private:
+    clap_output_events_t outputEvents() {
+        return {this, [](const clap_output_events_t* list, const clap_event_header_t* header) {
+                    auto& me = *static_cast<Host*>(list->ctx);
+                    if (me.room == 0) return false;
+                    --me.room;
+                    if (header->type == CLAP_EVENT_PARAM_VALUE) {
+                        const auto& event = *reinterpret_cast<const clap_event_param_value_t*>(header);
+                        me.sentEvents.emplace_back(header->type, event.param_id);
+                        me.sentValues.push_back(event.value);
+                    } else {
+                        const auto& event = *reinterpret_cast<const clap_event_param_gesture_t*>(header);
+                        me.sentEvents.emplace_back(header->type, event.param_id);
+                    }
+                    return true;
+                }};
+    }
+
     fs::path folder;
     void* library = nullptr;
     const clap_plugin_entry_t* entry = nullptr;

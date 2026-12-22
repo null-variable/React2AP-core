@@ -1,0 +1,549 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "React2AP bridge message",
+  "description": "One message between the plugin's screen and the engine, protocol 1.0. This schema covers the shape of a message. Whether an id exists, a value fits its parameter or a message is too large is checked by the engine.",
+  "oneOf": [{ "$ref": "#/$defs/fromScreen" }, { "$ref": "#/$defs/fromEngine" }],
+  "$defs": {
+    "v": { "const": 1, "description": "Major protocol version." },
+    "id": { "type": "string", "description": "An id from graph.json." },
+    "req": {
+      "description": "Numbers a call. Its result or error carries the same number.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "value": {
+      "description": "In the parameter's own unit: a number for float and int, a boolean for bool, the option for choice.",
+      "type": ["number", "boolean", "string"]
+    },
+    "floats": {
+      "description": "32-bit floats, little endian, as Base64.",
+      "type": "object",
+      "required": ["f32"],
+      "additionalProperties": false,
+      "properties": { "f32": { "type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$" } }
+    },
+    "perChannel": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "type": "number" } },
+    "midiEvents": {
+      "type": "array",
+      "items": {
+        "description": "Seconds after the first event of the list, status byte, data 1, data 2.",
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "prefixItems": [
+          { "type": "number", "minimum": 0 },
+          { "type": "integer", "minimum": 128, "maximum": 255 },
+          { "type": "integer", "minimum": 0, "maximum": 127 },
+          { "type": "integer", "minimum": 0, "maximum": 127 }
+        ]
+      }
+    },
+    "fromScreen": {
+      "oneOf": [
+        { "$ref": "#/$defs/ready" },
+        { "$ref": "#/$defs/paramBegin" },
+        { "$ref": "#/$defs/paramSet" },
+        { "$ref": "#/$defs/paramEnd" },
+        { "$ref": "#/$defs/call" },
+        { "$ref": "#/$defs/subscribe" },
+        { "$ref": "#/$defs/unsubscribe" },
+        { "$ref": "#/$defs/frameAck" },
+        { "$ref": "#/$defs/uiSet" },
+        { "$ref": "#/$defs/uiVisible" },
+        { "$ref": "#/$defs/midiSend" }
+      ]
+    },
+    "fromEngine": {
+      "oneOf": [
+        { "$ref": "#/$defs/hello" },
+        { "$ref": "#/$defs/params" },
+        { "$ref": "#/$defs/frame" },
+        { "$ref": "#/$defs/event" },
+        { "$ref": "#/$defs/result" },
+        { "$ref": "#/$defs/error" }
+      ]
+    },
+    "ready": {
+      "description": "Starts a connection. Sent each time the page loads.",
+      "type": "object",
+      "required": ["v", "t", "protocol", "sdk"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "ready" },
+        "protocol": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+        "sdk": { "type": "string" }
+      }
+    },
+    "paramBegin": {
+      "description": "The user takes hold of a parameter.",
+      "type": "object",
+      "required": ["v", "t", "id"],
+      "additionalProperties": false,
+      "properties": { "v": { "$ref": "#/$defs/v" }, "t": { "const": "param.begin" }, "id": { "$ref": "#/$defs/id" } }
+    },
+    "paramSet": {
+      "description": "Without param.begin this is a complete edit. Values outside the range are limited to it.",
+      "type": "object",
+      "required": ["v", "t", "id", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "param.set" },
+        "id": { "$ref": "#/$defs/id" },
+        "value": { "$ref": "#/$defs/value" }
+      }
+    },
+    "paramEnd": {
+      "type": "object",
+      "required": ["v", "t", "id"],
+      "additionalProperties": false,
+      "properties": { "v": { "$ref": "#/$defs/v" }, "t": { "const": "param.end" }, "id": { "$ref": "#/$defs/id" } }
+    },
+    "call": {
+      "description": "Answered with a result or an error. Other methods get E_UNKNOWN_METHOD, other arguments E_BAD_ARGS.",
+      "type": "object",
+      "required": ["v", "t", "req", "method", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "call" },
+        "req": { "$ref": "#/$defs/req" },
+        "method": { "type": "string" },
+        "args": { "type": "object" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "method": { "const": "param.format" },
+            "args": {
+              "required": ["id", "value"],
+              "additionalProperties": false,
+              "properties": { "id": { "$ref": "#/$defs/id" }, "value": { "$ref": "#/$defs/value" } }
+            }
+          }
+        },
+        {
+          "properties": {
+            "method": { "const": "param.parse" },
+            "args": {
+              "required": ["id", "text"],
+              "additionalProperties": false,
+              "properties": { "id": { "$ref": "#/$defs/id" }, "text": { "type": "string" } }
+            }
+          }
+        },
+        { "properties": { "method": { "const": "preset.list" }, "args": { "maxProperties": 0 } } },
+        {
+          "properties": {
+            "method": { "const": "preset.save" },
+            "args": {
+              "required": ["name"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^/\\\\:*?\"<>|]*$" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "method": { "enum": ["preset.load", "preset.delete", "resource.choose", "resource.reset"] },
+            "args": {
+              "required": ["id"],
+              "additionalProperties": false,
+              "properties": { "id": { "type": "string" } }
+            }
+          }
+        },
+        {
+          "properties": {
+            "method": { "const": "ui.resize" },
+            "args": {
+              "required": ["width", "height"],
+              "additionalProperties": false,
+              "properties": {
+                "width": { "type": "number", "exclusiveMinimum": 0 },
+                "height": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "topic": {
+      "description": "stream:<id>, transport, transport.position or midi.",
+      "type": "string"
+    },
+    "subscribe": {
+      "type": "object",
+      "required": ["v", "t", "topic"],
+      "additionalProperties": false,
+      "properties": { "v": { "$ref": "#/$defs/v" }, "t": { "const": "subscribe" }, "topic": { "$ref": "#/$defs/topic" } }
+    },
+    "unsubscribe": {
+      "type": "object",
+      "required": ["v", "t", "topic"],
+      "additionalProperties": false,
+      "properties": { "v": { "$ref": "#/$defs/v" }, "t": { "const": "unsubscribe" }, "topic": { "$ref": "#/$defs/topic" } }
+    },
+    "frameAck": {
+      "description": "The frame has been drawn. The engine waits while two frames are unanswered.",
+      "type": "object",
+      "required": ["v", "t", "seq"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "frame.ack" },
+        "seq": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "uiSet": {
+      "description": "Replaces the screen's state, which is saved with the project. At most 256 KB.",
+      "type": "object",
+      "required": ["v", "t", "data"],
+      "additionalProperties": false,
+      "properties": { "v": { "$ref": "#/$defs/v" }, "t": { "const": "ui.set" }, "data": { "type": "object" } }
+    },
+    "uiVisible": {
+      "description": "Frames stop while the page is hidden.",
+      "type": "object",
+      "required": ["v", "t", "visible"],
+      "additionalProperties": false,
+      "properties": { "v": { "$ref": "#/$defs/v" }, "t": { "const": "ui.visible" }, "visible": { "type": "boolean" } }
+    },
+    "midiSend": {
+      "type": "object",
+      "required": ["v", "t", "events"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "midi.send" },
+        "events": { "$ref": "#/$defs/midiEvents" }
+      }
+    },
+    "hello": {
+      "description": "Everything the screen needs. Sent again when a state is restored or the audio settings change.",
+      "type": "object",
+      "required": ["v", "t", "protocol", "engine", "plugin", "host", "audio", "frameRate", "parameters", "streams", "resources", "ui"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "hello" },
+        "protocol": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+        "engine": { "type": "string" },
+        "plugin": {
+          "type": "object",
+          "required": ["id", "name", "version", "kind"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "version": { "type": "string" },
+            "kind": { "enum": ["effect", "instrument", "midi"] }
+          }
+        },
+        "host": {
+          "type": "object",
+          "required": ["name", "version", "format", "os", "offline"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": ["string", "null"] },
+            "version": { "type": ["string", "null"] },
+            "format": { "enum": ["clap", "vst3", "au", "auv3", "devhost", "mock"] },
+            "os": { "enum": ["macos", "windows", "linux"] },
+            "offline": { "type": "boolean" }
+          }
+        },
+        "audio": {
+          "description": "null before the first activation.",
+          "type": ["object", "null"],
+          "required": ["sampleRate", "maxBlockSize", "latency"],
+          "additionalProperties": false,
+          "properties": {
+            "sampleRate": { "type": "number", "exclusiveMinimum": 0 },
+            "maxBlockSize": { "type": "integer", "minimum": 1 },
+            "latency": { "type": "integer", "minimum": 0, "description": "In samples." }
+          }
+        },
+        "frameRate": { "type": "number", "exclusiveMinimum": 0 },
+        "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "kind": { "enum": ["spectrum", "meter", "waveform", "correlation", "modValue"] },
+              "size": { "type": "integer", "minimum": 1, "description": "FFT size. Spectrum streams only." }
+            }
+          }
+        },
+        "resources": { "type": "array", "items": { "$ref": "#/$defs/resource" } },
+        "ui": { "type": "object" }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "required": ["id", "type", "name", "group", "default", "automatable", "value", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "group": { "type": ["string", "null"] },
+        "automatable": { "type": "boolean" },
+        "text": { "type": "string" }
+      },
+      "oneOf": [
+        {
+          "required": ["unit", "min", "max", "scale", "step"],
+          "properties": {
+            "type": { "const": "float" },
+            "unit": { "type": ["string", "null"] },
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "scale": {
+              "type": "object",
+              "required": ["kind"],
+              "additionalProperties": false,
+              "properties": { "kind": { "enum": ["linear", "log", "skew"] }, "center": { "type": "number" } }
+            },
+            "step": { "type": ["number", "null"] },
+            "default": { "type": "number" },
+            "value": { "type": "number" }
+          }
+        },
+        {
+          "required": ["unit", "min", "max"],
+          "properties": {
+            "type": { "const": "int" },
+            "unit": { "type": ["string", "null"] },
+            "min": { "type": "integer" },
+            "max": { "type": "integer" },
+            "default": { "type": "integer" },
+            "value": { "type": "integer" }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "bool" },
+            "default": { "type": "boolean" },
+            "value": { "type": "boolean" }
+          }
+        },
+        {
+          "required": ["options"],
+          "properties": {
+            "type": { "const": "choice" },
+            "options": { "type": "array", "items": { "type": "string" } },
+            "default": { "type": "string" },
+            "value": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "resource": {
+      "type": "object",
+      "required": ["id", "kind", "status", "name", "embedded"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["impulse", "sample", "wavetable"] },
+        "status": { "enum": ["empty", "loading", "ready", "missing", "failed"] },
+        "name": { "type": ["string", "null"], "description": "The file's name, never its path." },
+        "embedded": { "type": "boolean", "description": "Whether the saved state contains the file." },
+        "message": { "type": "string", "description": "Only when failed." }
+      }
+    },
+    "params": {
+      "description": "Parameters that changed since the last screen frame.",
+      "type": "object",
+      "required": ["v", "t", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "params" },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "description": "The value and its text.",
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [{ "$ref": "#/$defs/value" }, { "type": "string" }]
+          }
+        }
+      }
+    },
+    "frame": {
+      "description": "Subscribed analysis data by stream id, and the song position as transport.",
+      "type": "object",
+      "required": ["v", "t", "seq", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "frame" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "data": { "type": "object", "additionalProperties": { "$ref": "#/$defs/streamData" } }
+      }
+    },
+    "streamData": {
+      "description": "Decibels use -200 for silence.",
+      "oneOf": [
+        { "$ref": "#/$defs/floats", "description": "spectrum: dB of size / 2 bins from 0 Hz." },
+        {
+          "description": "meter, in dBFS.",
+          "type": "object",
+          "required": ["peak", "rms"],
+          "additionalProperties": false,
+          "properties": { "peak": { "$ref": "#/$defs/perChannel" }, "rms": { "$ref": "#/$defs/perChannel" } }
+        },
+        {
+          "description": "meter of a dynamics block: the strongest gain reduction since the last frame, in dB.",
+          "type": "object",
+          "required": ["reduction"],
+          "additionalProperties": false,
+          "properties": { "reduction": { "$ref": "#/$defs/perChannel" } }
+        },
+        {
+          "description": "meter of a loudness block, in LUFS.",
+          "type": "object",
+          "required": ["momentary", "shortTerm", "integrated"],
+          "additionalProperties": false,
+          "properties": {
+            "momentary": { "type": "number" },
+            "shortTerm": { "type": "number" },
+            "integrated": { "type": "number" }
+          }
+        },
+        { "description": "waveform, one entry per channel.", "type": "array", "items": { "$ref": "#/$defs/floats" } },
+        {
+          "description": "correlation. The points are x and y in turn.",
+          "type": "object",
+          "required": ["value", "points"],
+          "additionalProperties": false,
+          "properties": {
+            "value": { "type": "number", "minimum": -1, "maximum": 1 },
+            "points": { "$ref": "#/$defs/floats" }
+          }
+        },
+        { "description": "modValue.", "type": "number" },
+        {
+          "description": "transport.",
+          "type": "object",
+          "required": ["beats", "seconds"],
+          "additionalProperties": false,
+          "properties": { "beats": { "type": "number" }, "seconds": { "type": "number" } }
+        }
+      ]
+    },
+    "event": {
+      "type": "object",
+      "required": ["v", "t", "name", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "event" },
+        "name": { "type": "string" },
+        "data": { "type": "object" }
+      },
+      "oneOf": [
+        { "properties": { "name": { "const": "transport" }, "data": { "$ref": "#/$defs/transport" } } },
+        {
+          "properties": {
+            "name": { "const": "midi" },
+            "data": {
+              "required": ["events"],
+              "additionalProperties": false,
+              "properties": { "events": { "$ref": "#/$defs/midiEvents" } }
+            }
+          }
+        },
+        { "properties": { "name": { "const": "resource" }, "data": { "$ref": "#/$defs/resource" } } },
+        {
+          "properties": {
+            "name": { "const": "latency" },
+            "data": {
+              "required": ["samples"],
+              "additionalProperties": false,
+              "properties": { "samples": { "type": "integer", "minimum": 0 } }
+            }
+          }
+        },
+        {
+          "properties": {
+            "name": { "const": "engine.error" },
+            "data": {
+              "required": ["code", "message"],
+              "additionalProperties": false,
+              "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+            }
+          }
+        },
+        {
+          "properties": {
+            "name": { "const": "state.restoreFailed" },
+            "data": {
+              "required": ["message"],
+              "additionalProperties": false,
+              "properties": { "message": { "type": "string" } }
+            }
+          }
+        }
+      ]
+    },
+    "transport": {
+      "description": "null stands for what the host does not tell.",
+      "type": "object",
+      "required": ["playing", "recording", "bpm", "timeSignature", "loop", "beats", "seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "playing": { "type": ["boolean", "null"] },
+        "recording": { "type": ["boolean", "null"] },
+        "bpm": { "type": ["number", "null"] },
+        "timeSignature": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 } },
+        "loop": {
+          "description": "In quarter notes. null when looping is off.",
+          "type": ["object", "null"],
+          "required": ["start", "end"],
+          "additionalProperties": false,
+          "properties": { "start": { "type": "number" }, "end": { "type": "number" } }
+        },
+        "beats": { "type": ["number", "null"] },
+        "seconds": { "type": ["number", "null"] }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["v", "t", "req", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "result" },
+        "req": { "$ref": "#/$defs/req" },
+        "value": { "description": "Depends on the method." }
+      }
+    },
+    "error": {
+      "description": "With req, the call failed. Without it, a message could not be used.",
+      "type": "object",
+      "required": ["v", "t", "code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "t": { "const": "error" },
+        "req": { "$ref": "#/$defs/req" },
+        "code": {
+          "enum": [
+            "E_PROTOCOL", "E_MALFORMED", "E_TOO_LARGE", "E_UNKNOWN_TYPE", "E_UNKNOWN_METHOD", "E_BAD_ARGS",
+            "E_UNKNOWN_PARAM", "E_UNKNOWN_STREAM", "E_UNKNOWN_RESOURCE", "E_RESOURCE_TOO_LARGE", "E_PRESET_NOT_FOUND",
+            "E_READ_ONLY", "E_IO", "E_BUSY", "E_HOST_REFUSED", "E_INTERNAL"
+          ]
+        },
+        "message": { "type": "string", "description": "For developers, in English." }
+      }
+    }
+  }
+}

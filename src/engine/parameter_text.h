@@ -18,4 +18,7 @@ std::string valueToText(const Parameter& parameter, double value);
 // Also reads text without a unit. The result is within the range. Empty when the text makes no sense.
 std::optional<double> textToValue(const Parameter& parameter, std::string_view text);
 
+// As the state file and the screen write it: a number, true or false, or the name of the option.
+std::string valueToJson(const Parameter& parameter, double value);
+
 }  // namespace react2ap

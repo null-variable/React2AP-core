@@ -1,0 +1,117 @@
+// Connects the plugin's screen to the engine with JSON messages, whatever shows the screen.
+// Everything here runs on the message thread.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "bridge/message.h"
+#include "engine/engine.h"
+#include "engine/session.h"
+
+namespace react2ap {
+
+struct HostInfo {
+    std::optional<std::string> name, version;
+    std::string format;  // "clap", "vst3", "au", "auv3" or "devhost".
+    bool offline = false;
+};
+
+struct AudioInfo {
+    double sampleRate = 0;
+    int maxBlockSize = 0;
+    int latency = 0;  // In samples, as reported to the host.
+};
+
+// What the bridge needs from the plugin. Parameters are given by their index, values in their own unit.
+struct BridgeCallbacks {
+    std::function<void(const std::string&)> send;  // One message to the screen.
+    std::function<void(size_t)> beginEdit;
+    std::function<void(size_t, double)> changeValue;  // The engine already has the value.
+    std::function<void(size_t)> endEdit;
+    std::function<void()> stateChanged;  // Something other than a parameter that is saved.
+};
+
+class Bridge {
+public:
+    // How often update() is meant to be called, in Hz.
+    static constexpr int frameRate = 60;
+
+    // The engine and the session must outlive the bridge.
+    Bridge(Engine& engine, Session& session, HostInfo host, BridgeCallbacks callbacks);
+    ~Bridge();
+    Bridge(const Bridge&) = delete;
+    Bridge& operator=(const Bridge&) = delete;
+
+    // One message from the screen.
+    void receive(std::string_view text);
+    // Once for each screen frame, `seconds` after the last one. Sends what has changed.
+    void update(double seconds);
+    // The screen is gone. Ends open edits and all subscriptions.
+    void disconnect();
+
+    // After each activation.
+    void setAudio(const AudioInfo& info);
+    void setOffline(bool offline) { host.offline = offline; }
+    // After Session::restore. `problem` says why it failed.
+    void stateRestored(const std::optional<std::string>& problem = std::nullopt);
+
+private:
+    struct ParameterStatus {
+        double sent = 0;
+        bool editing = false;
+        bool due = false;  // Goes out with the next params even if it has not changed.
+        std::optional<double> confirmed;  // Set by the screen during an edit.
+    };
+
+    void handle(const ReadyMessage& message);
+    void handle(const ParamBeginMessage& message);
+    void handle(const ParamSetMessage& message);
+    void handle(const ParamEndMessage& message);
+    void handle(const CallMessage& message);
+    void handle(const SubscribeMessage& message);
+    void handle(const UnsubscribeMessage& message);
+    void handle(const FrameAckMessage& message);
+    void handle(const UiSetMessage& message);
+    void handle(const UiVisibleMessage& message);
+
+    // The result as JSON.
+    std::string call(const CallMessage& message);
+
+    size_t findParameter(const std::string& id) const;
+    void beginEdit(size_t index);
+    void endEdit(size_t index);
+    void endEdits();
+    void clearSubscriptions();
+
+    void sendHello();
+    void sendParameters();
+    void sendResources();
+    void sendFrame();
+    void sendEvent(std::string_view name, const std::string& data);
+    void sendError(const MessageError& error);
+    std::string parameterJson(size_t index) const;
+    std::string resourceJson(size_t index) const;
+
+    Engine& engine;
+    Session& session;
+    HostInfo host;
+    const BridgeCallbacks callbacks;
+    std::optional<AudioInfo> audio;  // Empty before the first activation.
+
+    bool connected = false;
+    bool visible = true;
+    std::vector<ParameterStatus> parameters;
+    std::vector<std::string> sentResources;
+    std::set<std::string, std::less<>> streams;  // Subscribed.
+    int64_t lastFrame = 0, lastAnswered = 0;
+    double sinceFrame = 0;  // Seconds.
+};
+
+}  // namespace react2ap
