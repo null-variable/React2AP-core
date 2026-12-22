@@ -1,5 +1,6 @@
 // The symbol hosts look for. Every plugin ships this same binary. What differs is graph.json, which is
 // in Contents/Resources of a bundle, or in a Resources folder next to a plugin that is a single file.
+#include <algorithm>
 #include <array>
 #include <exception>
 #include <fstream>
@@ -13,11 +14,16 @@
 #include "engine/json.h"
 #include "formats/clap_plugin.h"
 
+// Needs the CLAP headers before it.
+#include "clapwrapper/vst3.h"
+
 namespace react2ap {
 namespace {
 
 struct LoadedBundle : PluginBundle {
     std::array<const char*, 3> features{};
+    array_of_16_bytes vst3Id{};
+    clap_plugin_info_as_vst3_t vst3{};
 };
 
 std::mutex mutex;
@@ -28,7 +34,21 @@ std::filesystem::path resourcesOf(const char* pluginPath) {
     const std::string_view text(pluginPath);
     const std::filesystem::path path(std::u8string(text.begin(), text.end()));
     std::error_code error;
-    return std::filesystem::is_directory(path, error) ? path / "Contents" / "Resources" : path.parent_path() / "Resources";
+    if (std::filesystem::is_directory(path, error)) return path / "Contents" / "Resources";
+    // VST3 bundles have a folder for each system in Contents, and clap-wrapper passes the file inside.
+    const auto folder = path.parent_path();
+    return (folder.parent_path().filename() == "Contents" ? folder.parent_path() : folder) / "Resources";
+}
+
+// The bytes in the order of a Windows GUID, which is what clap-wrapper expects.
+bool readVst3Id(std::string_view hex, array_of_16_bytes& id) {
+    const auto isDigit = [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'); };
+    if (hex.size() != 32 || !std::all_of(hex.begin(), hex.end(), isDigit)) return false;
+    constexpr std::array<size_t, 16> order{3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    const auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'A' + 10; };
+    for (size_t i = 0; i < order.size(); ++i)
+        id[i] = static_cast<uint8_t>(digit(hex[order[i] * 2]) * 16 + digit(hex[order[i] * 2 + 1]));
+    return true;
 }
 
 // As much as a graph.json that fails the checks still tells, so that projects find their plugin.
@@ -46,6 +66,12 @@ PluginInfo readInfoOnly(std::string_view json) {
     info.name = text("name");
     info.vendor = text("vendor");
     info.version = text("version");
+    if (plugin.isObject() && plugin.hasObjectMember("formats")) {
+        const auto formats = plugin["formats"];
+        if (formats.isObject() && formats.hasObjectMember("vst3") && formats["vst3"].isObject() &&
+            formats["vst3"].hasObjectMember("classId") && formats["vst3"]["classId"].isString())
+            info.vst3ClassId = std::string(formats["vst3"]["classId"].getString());
+    }
     if (text("kind") == "instrument") info.kind = PluginKind::instrument;
     if (text("kind") == "midi") info.kind = PluginKind::midi;
     return info;
@@ -75,6 +101,7 @@ std::unique_ptr<LoadedBundle> load(const char* pluginPath) {
                 bundle->features[1] = bus.channels == 1 ? CLAP_PLUGIN_FEATURE_MONO : CLAP_PLUGIN_FEATURE_STEREO;
     bundle->descriptor = {CLAP_VERSION, info.id.c_str(), info.name.c_str(), info.vendor.c_str(), "", "", "",
                           info.version.c_str(), "", bundle->features.data()};
+    if (readVst3Id(info.vst3ClassId, bundle->vst3Id)) bundle->vst3.componentId = &bundle->vst3Id;
     return bundle;
 }
 
@@ -95,6 +122,13 @@ const clap_plugin_factory_t factory{
         }
     }};
 
+const clap_plugin_factory_as_vst3_t vst3Factory{
+    nullptr, nullptr, nullptr,
+    [](const clap_plugin_factory_as_vst3_t*, uint32_t index) -> const clap_plugin_info_as_vst3_t* {
+        return hasPlugin() && index == 0 ? &loaded->vst3 : nullptr;
+    },
+    nullptr};
+
 bool init(const char* pluginPath) {
     const std::lock_guard lock(mutex);
     try {
@@ -112,7 +146,10 @@ void deinit() {
 }
 
 const void* getFactory(const char* id) {
-    return std::string_view(id) == CLAP_PLUGIN_FACTORY_ID ? &factory : nullptr;
+    const std::string_view name(id);
+    if (name == CLAP_PLUGIN_FACTORY_ID) return &factory;
+    if (name == CLAP_PLUGIN_FACTORY_INFO_VST3 || name == CLAP_PLUGIN_FACTORY_INFO_VST3_V1) return &vst3Factory;
+    return nullptr;
 }
 
 }  // namespace

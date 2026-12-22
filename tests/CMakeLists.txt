@@ -1,3 +1,20 @@
+# The SDK code that hosts use to load a bundle.
+set(vst3_hosting ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/hosting)
+add_library(react2ap_vst3_hosting STATIC
+  ${vst3_hosting}/hostclasses.cpp
+  ${vst3_hosting}/module.cpp
+  ${vst3_hosting}/parameterchanges.cpp
+  ${vst3_hosting}/pluginterfacesupport.cpp
+)
+if(APPLE)
+  target_sources(react2ap_vst3_hosting PRIVATE ${vst3_hosting}/module_mac.mm)
+  set_source_files_properties(${vst3_hosting}/module_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(react2ap_vst3_hosting PUBLIC "-framework Cocoa")
+else()
+  target_sources(react2ap_vst3_hosting PRIVATE ${vst3_hosting}/module_linux.cpp)
+endif()
+target_link_libraries(react2ap_vst3_hosting PUBLIC base-sdk-vst3 ${CMAKE_DL_LIBS})
+
 add_executable(react2ap_tests
   main.cpp
   block_checks_test.cpp
@@ -13,13 +30,16 @@ add_executable(react2ap_tests
   partitioned_convolver_test.cpp
   session_test.cpp
   state_test.cpp
+  vst3_test.cpp
 )
-target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_clap_headers react2ap_doctest ${CMAKE_DL_LIBS})
-add_dependencies(react2ap_tests react2ap_clap)
+target_link_libraries(react2ap_tests PRIVATE react2ap_engine react2ap_clap_headers react2ap_doctest
+  react2ap_vst3_hosting ${CMAKE_DL_LIBS})
+add_dependencies(react2ap_tests react2ap_clap react2ap_vst3)
 target_include_directories(react2ap_tests PRIVATE .)
 target_compile_definitions(react2ap_tests PRIVATE
   REACT2AP_CONTRACTS_DIR="${PROJECT_SOURCE_DIR}/contracts"
   REACT2AP_CLAP_BINARY="$<TARGET_FILE:react2ap_clap>"
+  REACT2AP_VST3_BINARY="$<TARGET_FILE:react2ap_vst3>"
   REACT2AP_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 add_test(NAME react2ap_tests COMMAND react2ap_tests)
 

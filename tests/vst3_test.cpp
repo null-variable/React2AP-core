@@ -1,0 +1,218 @@
+// Loads the built bundle through the loader of the VST3 SDK, as hosts do.
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "clap_host.h"
+#include "doctest/doctest.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/hosting/module.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
+
+using namespace react2ap;
+using namespace react2ap::test;
+
+namespace {
+
+namespace Vst = Steinberg::Vst;
+using Steinberg::kResultOk;
+
+// A copy of the built bundle with a graph.json, loaded if the loader accepts it.
+class Bundle {
+public:
+    explicit Bundle(const std::string& graphJson) {
+        const auto built = fs::path(REACT2AP_VST3_BINARY).parent_path().parent_path().parent_path();
+        folder = fs::temp_directory_path() / ("react2ap-vst3-" + std::to_string(reinterpret_cast<uintptr_t>(this)));
+        const auto path = folder / built.filename();
+        fs::create_directories(folder);
+        fs::copy(built, path, fs::copy_options::recursive);
+        fs::create_directories(path / "Contents" / "Resources");
+        std::ofstream(path / "Contents" / "Resources" / "graph.json", std::ios::binary) << graphJson;
+
+        module = VST3::Hosting::Module::create(path.string(), error);
+        // For the reason given at loadFlags.
+        static std::vector<VST3::Hosting::Module::Ptr> kept;
+        if (module && (loadFlags & RTLD_NODELETE) != 0) kept.push_back(module);
+    }
+
+    ~Bundle() {
+        module = nullptr;
+        std::error_code ignored;
+        fs::remove_all(folder, ignored);
+    }
+
+    VST3::Hosting::Module::Ptr module;
+    std::string error;
+
+private:
+    fs::path folder;
+};
+
+class Vst3Host {
+public:
+    explicit Vst3Host(const std::string& graphJson) : bundle(graphJson) {
+        const auto& module = bundle.module;
+        REQUIRE_MESSAGE(module, bundle.error);
+        for (const auto& info : module->getFactory().classInfos())
+            if (info.category() == kVstAudioEffectClass) classes.push_back(info);
+        REQUIRE(classes.size() == 1);
+        component = module->getFactory().createInstance<Vst::IComponent>(classes[0].ID());
+        REQUIRE(component);
+        REQUIRE(component->initialize(&application) == kResultOk);
+        processor = Steinberg::FUnknownPtr<Vst::IAudioProcessor>(component);
+        controller = Steinberg::FUnknownPtr<Vst::IEditController>(component);
+        REQUIRE(processor);
+        REQUIRE(controller);
+    }
+
+    ~Vst3Host() {
+        if (component) {
+            if (active) {
+                processor->setProcessing(false);
+                component->setActive(false);
+            }
+            component->terminate();
+        }
+        controller = nullptr;
+        processor = nullptr;
+        component = nullptr;
+    }
+
+    void activate(Steinberg::int32 maxFrames = 512) {
+        Vst::ProcessSetup setup{Vst::kRealtime, Vst::kSample32, maxFrames, 48000};
+        REQUIRE(processor->setupProcessing(setup) == kResultOk);
+        REQUIRE(component->activateBus(Vst::kAudio, Vst::kInput, 0, true) == kResultOk);
+        REQUIRE(component->activateBus(Vst::kAudio, Vst::kOutput, 0, true) == kResultOk);
+        REQUIRE(component->setActive(true) == kResultOk);
+        processor->setProcessing(true);
+        active = true;
+    }
+
+    // The left channel for a constant input, in one buffer.
+    std::vector<float> run(float input, uint32_t frames, const std::vector<ParamChange>& changes = {}) {
+        std::vector<float> left(frames, input), right(frames, input), out(frames, 9), other(frames, 9);
+        float* inputs[] = {left.data(), right.data()};
+        float* outputs[] = {out.data(), other.data()};
+        Vst::AudioBusBuffers in, output;
+        in.numChannels = output.numChannels = 2;
+        in.channelBuffers32 = inputs;
+        output.channelBuffers32 = outputs;
+        Vst::ParameterChanges events, sent;
+        for (const auto& change : changes) {
+            Steinberg::int32 index = 0;
+            auto* queue = events.addParameterData(hashHostId(change.id), index);
+            REQUIRE(queue);
+            queue->addPoint(static_cast<Steinberg::int32>(change.time), change.value, index);
+        }
+        Vst::ProcessData data;
+        data.processMode = Vst::kRealtime;
+        data.symbolicSampleSize = Vst::kSample32;
+        data.numSamples = static_cast<Steinberg::int32>(frames);
+        data.numInputs = data.numOutputs = 1;
+        data.inputs = &in;
+        data.outputs = &output;
+        data.inputParameterChanges = &events;
+        data.outputParameterChanges = &sent;
+        REQUIRE(processor->process(data) == kResultOk);
+        return out;
+    }
+
+    std::string save() const {
+        Steinberg::MemoryStream stream;
+        REQUIRE(component->getState(&stream) == kResultOk);
+        return {stream.getData(), static_cast<size_t>(stream.getSize())};
+    }
+
+    bool load(std::string bytes) const {
+        Steinberg::MemoryStream stream(bytes.data(), static_cast<Steinberg::TSize>(bytes.size()));
+        return component->setState(&stream) == kResultOk;
+    }
+
+private:
+    Bundle bundle;  // Unloaded after everything that comes from it.
+
+public:
+    std::vector<VST3::Hosting::ClassInfo> classes;
+    Steinberg::IPtr<Vst::IComponent> component;
+    Steinberg::IPtr<Vst::IAudioProcessor> processor;
+    Steinberg::IPtr<Vst::IEditController> controller;
+
+private:
+    Vst::HostApplication application;
+    bool active = false;
+};
+
+}  // namespace
+
+TEST_CASE("the vst3 plugin describes itself") {
+    Vst3Host host(leveled().json());
+    CHECK(host.classes[0].ID().toString() == "7B289353544C56E9BFDF9C160A2BDA5A");
+    CHECK(host.classes[0].name() == "My Filter");
+    CHECK(host.component->getBusCount(Vst::kAudio, Vst::kInput) == 1);
+    CHECK(host.component->getBusCount(Vst::kAudio, Vst::kOutput) == 1);
+
+    bool hasBypass = false;
+    std::vector<Vst::ParamID> ids;
+    for (Steinberg::int32 i = 0; i < host.controller->getParameterCount(); ++i) {
+        Vst::ParameterInfo info{};
+        REQUIRE(host.controller->getParameterInfo(i, info) == kResultOk);
+        ids.push_back(info.id);
+        if (info.id == hashHostId("bypass")) hasBypass = (info.flags & Vst::ParameterInfo::kIsBypass) != 0;
+    }
+    CHECK(hasBypass);
+    for (const char* id : {"level", "bypass", "mode"}) CHECK(std::count(ids.begin(), ids.end(), hashHostId(id)) == 1);
+}
+
+TEST_CASE("the vst3 plugin sounds like the clap plugin") {
+    const std::vector<ParamChange> changes{{100, "level", 2.0 / 3}};
+    Vst3Host vst3(leveled().json());
+    Host clap(leveled().json());
+    vst3.activate(4800);
+    clap.activate(4800);
+    const auto out = vst3.run(1, 4800, changes);
+    CHECK(out == clap.run(1, 4800, 4800, changes));
+    CHECK(out.front() == 1);
+    CHECK(out.back() == doctest::Approx(0.1));
+}
+
+TEST_CASE("vst3 and clap read each other's state") {
+    const std::vector<ParamChange> changes{{0, "level", 0.25}, {0, "mode", 0}};
+    Vst3Host vst3(leveled().json());
+    Host clap(leveled().json());
+    vst3.activate();
+    clap.activate();
+    vst3.run(1, 512, changes);
+    clap.run(1, 512, 512, changes);
+    const auto saved = vst3.save();
+    CHECK(saved == clap.save());
+
+    Host otherClap(leveled().json());
+    CHECK(otherClap.load(saved));
+    CHECK(otherClap.value("level") == doctest::Approx(0.25));
+    Vst3Host otherVst3(leveled().json());
+    CHECK(otherVst3.load(clap.save()));
+    CHECK(otherVst3.controller->getParamNormalized(hashHostId("level")) == doctest::Approx(0.25));
+    CHECK(otherVst3.save() == saved);
+}
+
+TEST_CASE("vst3 latency") {
+    Document d;
+    d.nodes = node("n", "limiter", R"("lookahead":{"const":"5"},"truePeak":{"const":false})");
+    d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
+    Vst3Host vst3(d.json());
+    Host clap(d.json());
+    REQUIRE_MESSAGE(clap.logged.empty(), clap.logged);
+    vst3.activate();
+    clap.activate();
+    const auto expected = clap.extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY)->get(clap.plugin);
+    CHECK(expected > 0);
+    CHECK(vst3.processor->getLatencySamples() == expected);
+}
+
+TEST_CASE("a vst3 bundle without a readable graph does not load") { CHECK(!Bundle("not json").module); }

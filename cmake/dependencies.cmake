@@ -21,6 +21,28 @@ CPMAddPackage(
 add_library(react2ap_clap_headers INTERFACE)
 target_include_directories(react2ap_clap_headers SYSTEM INTERFACE ${clap_SOURCE_DIR}/include)
 
+# VST3 SDK (MIT). 3.8.0 build 66
+CPMAddPackage(
+  NAME vst3sdk
+  GIT_REPOSITORY https://github.com/steinbergmedia/vst3sdk.git
+  GIT_TAG 9fad9770f2ae8542ab1a548a68c1ad1ac690abe0
+  GIT_SUBMODULES base cmake pluginterfaces public.sdk
+  DOWNLOAD_ONLY YES
+)
+
+# clap-wrapper (MIT): turns the CLAP plugin into other formats. 0.18.0
+set(CLAP_SDK_ROOT ${clap_SOURCE_DIR})
+set(VST3_SDK_ROOT ${vst3sdk_SOURCE_DIR})
+CPMAddPackage(
+  NAME clap_wrapper
+  GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
+  GIT_TAG c3a2531a5e66572b4246fc64271e2103d0de37bb
+  EXCLUDE_FROM_ALL YES
+  SYSTEM YES
+)
+# The entry is part of the same binary. Otherwise the wrapper searches the CLAP folders for it.
+target_compile_definitions(clap-wrapper-shared-detail PRIVATE STATICALLY_LINKED_CLAP_ENTRY=1)
+
 # pffft (BSD-like): FFT.
 CPMAddPackage(
   NAME pffft

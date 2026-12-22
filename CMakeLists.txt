@@ -9,7 +9,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+if(APPLE)
+  enable_language(OBJC OBJCXX)  # clap-wrapper
+endif()
 
 include(cmake/dependencies.cmake)
 
@@ -83,12 +88,27 @@ target_compile_definitions(react2ap_engine PRIVATE REACT2AP_VERSION="${PROJECT_V
 target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
   react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
 
+add_library(react2ap_plugin STATIC src/formats/clap_plugin.cpp)
+target_link_libraries(react2ap_plugin PUBLIC
+  react2ap_engine react2ap_clap_headers react2ap_choc clap-wrapper-extensions)
+
 # The plugin binary, the same for every plugin. The build tool adds graph.json and the screen to it.
-add_library(react2ap_clap MODULE src/formats/clap_entry.cpp src/formats/clap_plugin.cpp)
-target_link_libraries(react2ap_clap PRIVATE react2ap_engine react2ap_clap_headers react2ap_choc)
+add_library(react2ap_clap MODULE src/formats/clap_entry.cpp)
+target_link_libraries(react2ap_clap PRIVATE react2ap_plugin)
 set_target_properties(react2ap_clap PROPERTIES
   OUTPUT_NAME React2AP PREFIX "" SUFFIX ".clap"
   BUNDLE ON BUNDLE_EXTENSION clap)
+
+# The entry for clap-wrapper, not visible from outside. It is a library of its own because the wrapper
+# compiles its targets with -fno-char8_t, which changes standard library types.
+add_library(react2ap_wrapped_entry OBJECT src/formats/clap_entry.cpp)
+target_link_libraries(react2ap_wrapped_entry PUBLIC react2ap_plugin)
+target_compile_definitions(react2ap_wrapped_entry PRIVATE CLAP_EXPORT=)
+
+add_library(react2ap_vst3 MODULE)
+target_link_libraries(react2ap_vst3 PRIVATE react2ap_wrapped_entry)
+target_add_vst3_wrapper(TARGET react2ap_vst3 OUTPUT_NAME React2AP WINDOWS_FOLDER_VST3 TRUE
+  ASSET_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 # contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
 # changing them; the tests fail while the committed file is out of date.
