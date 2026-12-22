@@ -1,0 +1,3 @@
+# The tests compare these byte for byte.
+contracts/** text eol=lf
+*.f32 binary
