@@ -1,0 +1,410 @@
+#include "engine/catalog.h"
+
+#include <cmath>
+#include <array>
+#include <utility>
+
+namespace react2ap {
+namespace {
+
+using Options = std::vector<std::string>;
+
+constexpr uint8_t C = acceptsConst;
+constexpr uint8_t CP = acceptsConst | acceptsParam;
+constexpr uint8_t CPM = CP | acceptsMod;
+constexpr uint8_t CPB = CP | acceptsBeats;
+constexpr uint8_t CPBM = CPB | acceptsMod;
+
+SettingSpec number(std::string name, std::string unit, double min, double max,
+                   std::optional<double> defaultValue, uint8_t accepts) {
+    SettingSpec s;
+    s.name = std::move(name);
+    s.unit = std::move(unit);
+    s.min = min;
+    s.max = max;
+    if (defaultValue) s.defaultValue = ConstValue{*defaultValue};
+    s.accepts = accepts;
+    return s;
+}
+
+SettingSpec logNumber(std::string name, std::string unit, double min, double max,
+                      std::optional<double> defaultValue, uint8_t accepts) {
+    auto s = number(std::move(name), std::move(unit), min, max, defaultValue, accepts);
+    s.scale.kind = ScaleKind::log;
+    return s;
+}
+
+SettingSpec integer(std::string name, std::string unit, double min, double max, double defaultValue,
+                    uint8_t accepts) {
+    auto s = number(std::move(name), std::move(unit), min, max, defaultValue, accepts);
+    s.kind = SettingKind::int_;
+    return s;
+}
+
+SettingSpec toggle(std::string name, bool defaultValue, uint8_t accepts = CP) {
+    SettingSpec s;
+    s.name = std::move(name);
+    s.kind = SettingKind::bool_;
+    s.defaultValue = ConstValue{defaultValue};
+    s.accepts = accepts;
+    return s;
+}
+
+SettingSpec choice(std::string name, Options options, std::string defaultValue, uint8_t accepts = CP) {
+    SettingSpec s;
+    s.name = std::move(name);
+    s.kind = SettingKind::choice;
+    s.options = std::move(options);
+    s.defaultValue = ConstValue{std::move(defaultValue)};
+    s.accepts = accepts;
+    return s;
+}
+
+SettingSpec reference(std::string name, SettingKind kind) {
+    SettingSpec s;
+    s.name = std::move(name);
+    s.kind = kind;
+    s.accepts = kind == SettingKind::resource ? acceptsResource : acceptsConst;
+    return s;
+}
+
+SettingSpec changesLatency(SettingSpec s) {
+    s.changesLatency = true;
+    return s;
+}
+
+SettingSpec existsFrom(int count, SettingSpec s) {
+    s.minCount = count;
+    return s;
+}
+
+PortSpec input(std::string name, PortKind kind = PortKind::audio) { return {std::move(name), kind, true, 0}; }
+PortSpec output(std::string name, PortKind kind = PortKind::audio) { return {std::move(name), kind, false, 0}; }
+
+BlockSpec block(std::string name, std::vector<SettingSpec> settings, TailKind tail = TailKind::none,
+                ChannelRule channels = ChannelRule::same) {
+    BlockSpec b;
+    b.name = std::move(name);
+    b.versions = {1};
+    b.ports = {input("in"), output("out")};
+    b.settings = std::move(settings);
+    b.tail = tail;
+    b.channels = channels;
+    for (const auto& s : b.settings)
+        if (s.changesLatency) b.latency = LatencyKind::settings;
+    return b;
+}
+
+BlockSpec withSidechain(BlockSpec b) {
+    b.ports.insert(b.ports.begin() + 1, input("sidechain"));
+    return b;
+}
+
+SettingSpec detector(std::string defaultValue) {
+    return choice("detector", {"peak", "rms"}, std::move(defaultValue));
+}
+SettingSpec stereoLink() { return number("stereoLink", "%", 0, 100, 100, CP); }
+SettingSpec detectorLowCut() { return logNumber("detectorLowCut", "Hz", 20, 2000, 20, CPM); }
+SettingSpec detectorHighCut() { return logNumber("detectorHighCut", "Hz", 1000, 20000, 20000, CPM); }
+SettingSpec lookahead() { return changesLatency(choice("lookahead", {"0", "1", "2", "5", "10"}, "0")); }
+
+BlockSpec busIn() {
+    auto b = block("busIn", {reference("bus", SettingKind::string)});
+    b.ports = {output("out"), output("midiOut", PortKind::midi)};
+    return b;
+}
+
+BlockSpec busOut() {
+    auto b = block("busOut", {reference("bus", SettingKind::string)}, TailKind::none, ChannelRule::none);
+    b.ports = {input("in"), input("midiIn", PortKind::midi)};
+    return b;
+}
+
+BlockSpec mix() {
+    auto b = block("mix", {number("amount", "%", 0, 100, 100, CPM),
+                           choice("law", {"linear", "equalPower"}, "linear")});
+    b.ports = {input("dry"), input("wet"), output("out")};
+    return b;
+}
+
+BlockSpec crossover() {
+    constexpr int maxBands = 6;
+    std::vector<SettingSpec> settings{integer("bands", "", 2, maxBands, 3, C)};
+    for (int n = 1; n < maxBands; ++n)
+        settings.push_back(existsFrom(
+            n + 1, logNumber("split" + std::to_string(n), "Hz", 20, 20000, std::nullopt, CPM)));
+    settings.push_back(choice("slope", {"12", "24", "48"}, "24"));
+    settings.push_back(changesLatency(choice("phase", {"minimum", "linear"}, "minimum")));
+
+    auto b = block("crossover", std::move(settings), TailKind::settings);
+    b.countSetting = "bands";
+    b.ports = {input("in")};
+    for (int n = 0; n < maxBands; ++n) {
+        b.ports.push_back(output("band" + std::to_string(n)));
+        b.ports.back().minCount = n + 1;
+    }
+    return b;
+}
+
+BlockSpec select() {
+    constexpr int maxInputs = 16;
+    auto index = integer("index", "", 0, maxInputs - 1, 0, CP);
+    index.acceptsChoiceIndex = true;
+    auto b = block("select", {integer("inputs", "", 2, maxInputs, 2, C), std::move(index),
+                              number("fadeMs", "ms", 0, 200, 10, C)});
+    b.countSetting = "inputs";
+    b.ports.clear();
+    for (int n = 0; n < maxInputs; ++n) {
+        b.ports.push_back(input("in" + std::to_string(n)));
+        b.ports.back().minCount = n + 1;
+    }
+    b.ports.push_back(output("out"));
+    return b;
+}
+
+BlockSpec eq() {
+    constexpr int maxBands = 24;
+    std::vector<SettingSpec> settings{
+        integer("bands", "", 1, maxBands, 8, C),
+        changesLatency(choice("phase", {"minimum", "linear"}, "minimum")),
+        changesLatency(choice("firSize", {"4096", "8192", "16384", "32768"}, "8192")),
+    };
+    for (int n = 1; n <= maxBands; ++n) {
+        const auto band = "band" + std::to_string(n);
+        for (auto& s : std::array{
+                 toggle(band + "Enabled", n <= 4),
+                 choice(band + "Type",
+                        {"peak", "lowshelf", "highshelf", "lowpass", "highpass", "notch", "bandpass", "tilt"},
+                        "peak"),
+                 logNumber(band + "Frequency", "Hz", 20, 20000, std::nullopt, CPM),
+                 number(band + "Gain", "dB", -30, 30, 0, CPM),
+                 logNumber(band + "Q", "", 0.1, 18, 0.707, CPM),
+                 choice(band + "Slope", {"6", "12", "24", "36", "48", "72", "96"}, "12"),
+                 choice(band + "Channel", {"stereo", "left", "right", "mid", "side"}, "stereo"),
+             })
+            settings.push_back(existsFrom(n, s));
+    }
+    auto b = block("eq", std::move(settings), TailKind::settings);
+    b.countSetting = "bands";
+    return b;
+}
+
+BlockSpec dynamicEq() {
+    constexpr int maxBands = 8;
+    std::vector<SettingSpec> settings{integer("bands", "", 1, maxBands, 4, C)};
+    for (int n = 1; n <= maxBands; ++n) {
+        const auto band = "band" + std::to_string(n);
+        for (auto& s : std::array{
+                 toggle(band + "Enabled", n == 1),
+                 choice(band + "Type", {"peak", "lowshelf", "highshelf"}, "peak"),
+                 logNumber(band + "Frequency", "Hz", 20, 20000, std::nullopt, CPM),
+                 logNumber(band + "Q", "", 0.1, 18, 1, CPM),
+                 number(band + "Gain", "dB", -30, 30, 0, CPM),
+                 number(band + "Threshold", "dB", -60, 0, -24, CPM),
+                 number(band + "Range", "dB", -24, 24, -6, CPM),
+                 logNumber(band + "Ratio", "ratio", 1, 20, 4, CPM),
+                 logNumber(band + "Attack", "ms", 0.1, 500, 5, CPM),
+                 logNumber(band + "Release", "ms", 1, 5000, 100, CPM),
+             })
+            settings.push_back(existsFrom(n, s));
+    }
+    settings.push_back(detector("rms"));
+    settings.push_back(stereoLink());
+    settings.push_back(lookahead());
+    auto b = withSidechain(block("dynamicEq", std::move(settings), TailKind::settings));
+    b.countSetting = "bands";
+    return b;
+}
+
+SettingSpec waveshaperTable() {
+    SettingSpec s;
+    s.name = "table";
+    s.kind = SettingKind::table;
+    s.min = -4;
+    s.max = 4;
+    s.defaultValue = ConstValue{std::vector<double>{-1, 1}};
+    return s;
+}
+
+std::vector<BlockSpec> makeCatalog() {
+    const Options vowels{"a", "e", "i", "o", "u"};
+    return {
+        // Structure
+        busIn(),
+        busOut(),
+        mix(),
+        crossover(),
+        select(),
+        block("oversample", {changesLatency(choice("factor", {"1", "2", "4", "8", "16"}, "2")),
+                             changesLatency(choice("filter", {"minimum", "linear"}, "minimum")),
+                             reference("subgraph", SettingKind::string)},
+              TailKind::settings),
+        block("feedback", {number("amount", "%", -100, 100, 50, CPM), toggle("limit", true),
+                           reference("subgraph", SettingKind::string)},
+              TailKind::infinite),
+
+        // A. Basics
+        block("gain", {number("db", "dB", -120, 24, 0, CPM)}),
+        block("pan", {number("pan", "%", -100, 100, 0, CPM),
+                      choice("law", {"0dB", "-3dB", "-4.5dB", "-6dB"}, "-3dB")},
+              TailKind::none, ChannelRule::stereo),
+        block("stereo", {number("width", "%", 0, 200, 100, CPM), toggle("swap", false),
+                         toggle("mono", false), toggle("bassMono", false),
+                         logNumber("bassMonoFrequency", "Hz", 20, 500, 120, CPM),
+                         choice("convert", {"none", "lrToMs", "msToLr"}, "none", C)},
+              TailKind::settings, ChannelRule::stereo),
+        block("polarity", {toggle("left", true), toggle("right", true)}),
+        block("dcBlock", {logNumber("frequency", "Hz", 2, 40, 10, CP)}, TailKind::settings),
+        block("delaySamples", {integer("samples", "samples", 0, 192000, 0, CP),
+                               changesLatency(toggle("report", false, C))},
+              TailKind::settings),
+
+        // B. Filters
+        block("filter", {choice("type", {"lowpass", "highpass", "bandpass", "notch", "peak", "lowshelf",
+                                         "highshelf", "tilt"}, "lowpass"),
+                         logNumber("frequency", "Hz", 20, 20000, 1000, CPM),
+                         logNumber("q", "", 0.1, 18, 0.707, CPM), number("gain", "dB", -30, 30, 0, CPM),
+                         choice("slope", {"6", "12", "24", "36", "48"}, "12")},
+              TailKind::settings),
+        eq(),
+        block("allpass", {logNumber("frequency", "Hz", 20, 20000, 1000, CPM),
+                          logNumber("q", "", 0.1, 18, 0.707, CPM), choice("order", {"1", "2"}, "2"),
+                          integer("stages", "", 1, 12, 1, C)},
+              TailKind::settings),
+        block("comb", {logNumber("delay", "ms", 0.05, 100, 5, CPBM), number("feedback", "%", -99, 99, 50, CPM),
+                       choice("mode", {"feedback", "feedforward"}, "feedback"),
+                       logNumber("damping", "Hz", 200, 20000, 20000, CPM)},
+              TailKind::settings),
+        block("formantFilter", {choice("vowelA", vowels, "a"), choice("vowelB", vowels, "o"),
+                                number("morph", "%", 0, 100, 0, CPM),
+                                number("shift", "semitones", -12, 12, 0, CPM),
+                                logNumber("q", "", 1, 30, 8, CPM)},
+              TailKind::settings),
+
+        // C. Dynamics
+        withSidechain(block("compressor", {number("threshold", "dB", -60, 0, -18, CPM),
+                                           logNumber("ratio", "ratio", 1, 100, 4, CPM),
+                                           number("knee", "dB", 0, 24, 6, CPM),
+                                           logNumber("attack", "ms", 0.01, 500, 10, CPM),
+                                           logNumber("release", "ms", 1, 5000, 150, CPM),
+                                           toggle("autoRelease", false), number("makeup", "dB", -24, 24, 0, CPM),
+                                           toggle("autoMakeup", false),
+                                           choice("topology", {"feedforward", "feedback"}, "feedforward"),
+                                           detector("peak"), stereoLink(), detectorLowCut(),
+                                           detectorHighCut(), lookahead()},
+                            TailKind::settings)),
+        withSidechain(block("limiter", {number("ceiling", "dB", -30, 0, -0.3, CP),
+                                        logNumber("release", "ms", 1, 1000, 50, CPM),
+                                        changesLatency(toggle("truePeak", false)), stereoLink(),
+                                        changesLatency(choice("lookahead", {"1", "2", "5", "10"}, "2"))},
+                            TailKind::settings)),
+        withSidechain(block("gate", {number("threshold", "dB", -80, 0, -40, CPM),
+                                     number("hysteresis", "dB", 0, 12, 3, CP),
+                                     number("range", "dB", -80, 0, -80, CPM),
+                                     logNumber("attack", "ms", 0.01, 100, 0.5, CPM),
+                                     number("hold", "ms", 0, 2000, 20, CPM),
+                                     logNumber("release", "ms", 1, 5000, 100, CPM),
+                                     choice("mode", {"gate", "duck"}, "gate"), detector("peak"), stereoLink(),
+                                     detectorLowCut(), detectorHighCut(), lookahead()},
+                            TailKind::settings)),
+        withSidechain(block("transient", {number("attack", "%", -100, 100, 0, CPM),
+                                          number("sustain", "%", -100, 100, 0, CPM),
+                                          logNumber("speed", "ms", 1, 50, 10, CPM), stereoLink()})),
+        dynamicEq(),
+
+        // D. Distortion
+        block("saturator", {number("drive", "dB", 0, 48, 6, CPM),
+                            choice("curve", {"tanh", "tape", "tube", "hardClip", "fold"}, "tanh"),
+                            number("bias", "%", -100, 100, 0, CPM), number("output", "dB", -48, 12, 0, CPM),
+                            toggle("compensate", true)}),
+        block("waveshaper", {waveshaperTable(), number("drive", "dB", 0, 48, 0, CPM),
+                             number("output", "dB", -48, 12, 0, CPM)}),
+        block("bitcrusher", {number("bits", "", 1, 24, 24, CPM),
+                             logNumber("rate", "Hz", 100, 192000, 192000, CPM), toggle("dither", false),
+                             number("mix", "%", 0, 100, 100, CPM)},
+              TailKind::settings),
+
+        // E. Time
+        block("delay", {logNumber("time", "ms", 1, 10000, 375, CPBM),
+                        logNumber("timeRight", "ms", 1, 10000, 375, CPBM), toggle("link", true),
+                        number("feedback", "%", 0, 110, 35, CPM),
+                        choice("mode", {"stereo", "pingPong", "mono"}, "stereo"),
+                        logNumber("lowCut", "Hz", 20, 2000, 20, CPM),
+                        logNumber("highCut", "Hz", 1000, 20000, 20000, CPM),
+                        number("saturation", "%", 0, 100, 0, CPM), toggle("limit", true),
+                        number("wow", "%", 0, 100, 0, CPM), number("flutter", "%", 0, 100, 0, CPM),
+                        choice("smoothing", {"interpolate", "crossfade", "pitch"}, "crossfade"),
+                        number("mix", "%", 0, 100, 35, CPM)},
+              TailKind::settings, ChannelRule::stereo),
+
+        // F. Space
+        block("reverb", {choice("algorithm", {"room", "hall", "plate", "spring"}, "hall"),
+                         number("size", "%", 0, 100, 50, CPM), logNumber("decay", "s", 0.1, 30, 2.5, CPM),
+                         number("predelay", "ms", 0, 500, 10, CPBM),
+                         logNumber("damping", "Hz", 1000, 20000, 8000, CPM),
+                         number("lowDecay", "%", 25, 200, 100, CPM), number("diffusion", "%", 0, 100, 70, CPM),
+                         number("modulation", "%", 0, 100, 20, CPM), number("width", "%", 0, 200, 100, CPM),
+                         logNumber("lowCut", "Hz", 20, 1000, 20, CPM),
+                         logNumber("highCut", "Hz", 1000, 20000, 20000, CPM), toggle("freeze", false),
+                         number("mix", "%", 0, 100, 30, CPM)},
+              TailKind::settings, ChannelRule::stereo),
+        block("convolution", {reference("ir", SettingKind::resource),
+                              changesLatency(choice("latency", {"zero", "low", "efficient"}, "zero")),
+                              number("predelay", "ms", 0, 500, 0, CPB), number("start", "%", 0, 90, 0, CP),
+                              number("length", "%", 1, 100, 100, CP), number("stretch", "%", 50, 200, 100, CP),
+                              logNumber("lowCut", "Hz", 20, 1000, 20, CPM),
+                              logNumber("highCut", "Hz", 1000, 20000, 20000, CPM), toggle("normalize", true),
+                              number("mix", "%", 0, 100, 100, CPM)},
+              TailKind::settings, ChannelRule::stereo),
+
+        // K. Analysis
+        block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),
+                           choice("window", {"hann", "blackmanHarris", "flatTop"}, "hann", C),
+                           choice("overlap", {"0", "50", "75"}, "50", C),
+                           choice("channel", {"mid", "side", "left", "right"}, "mid", C),
+                           number("average", "ms", 0, 2000, 100, C), number("slope", "dB", 0, 6, 0, C)}),
+        block("meter", {toggle("truePeak", false, C), number("rmsWindow", "ms", 50, 3000, 300, C)}),
+        block("loudness", {toggle("reset", false)}),
+        block("scope", {number("length", "ms", 5, 4000, 50, C), integer("points", "", 64, 4096, 512, C),
+                        choice("trigger", {"none", "rising", "beat"}, "rising", C)}),
+        block("correlation", {number("window", "ms", 50, 1000, 300, C), integer("points", "", 0, 4096, 1024, C)}),
+    };
+}
+
+}  // namespace
+
+const SettingSpec* BlockSpec::findSetting(std::string_view settingName) const {
+    for (const auto& s : settings)
+        if (s.name == settingName) return &s;
+    return nullptr;
+}
+
+const PortSpec* BlockSpec::findPort(std::string_view portName, bool isInput) const {
+    for (const auto& p : ports)
+        if (p.isInput == isInput && p.name == portName) return &p;
+    return nullptr;
+}
+
+std::span<const BlockSpec> blockCatalog() {
+    static const auto catalog = makeCatalog();
+    return catalog;
+}
+
+const BlockSpec* findBlock(std::string_view name) {
+    for (const auto& b : blockCatalog())
+        if (b.name == name) return &b;
+    return nullptr;
+}
+
+double defaultFrequency(const BlockSpec& block, const SettingSpec& setting, int count) {
+    int n = setting.minCount;
+    if (block.name == "crossover") {  // Has one split less than bands.
+        --n;
+        --count;
+        if (count == 2) return n == 1 ? 200 : 2000;
+        if (count == 3) return n == 1 ? 120 : n == 2 ? 1000 : 5000;
+    }
+    return count == 1 ? 1000 : 100 * std::pow(100.0, static_cast<double>(n - 1) / (count - 1));
+}
+
+}  // namespace react2ap

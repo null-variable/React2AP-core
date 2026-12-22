@@ -1,0 +1,162 @@
+// In-memory form of graph.json (IR 1.0). Plain data: no audio code, no JSON types.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace react2ap {
+
+struct GraphError {
+    std::string code;     // "E_SCHEMA", "E_CYCLE", ...
+    std::string path;     // Where in the file, e.g. "graph.nodes[2].settings.db"
+    std::string message;
+};
+
+using ConstValue = std::variant<bool, double, std::string, std::vector<double>>;
+
+struct ParamRef { std::string id; };
+struct BeatsRef { double quarterNotes = 0; };
+struct ResourceRef { std::string id; };
+
+using SettingValue = std::variant<ConstValue, ParamRef, BeatsRef, ResourceRef>;
+
+enum class PluginKind { effect, instrument, midi };
+
+struct UiInfo {
+    int width = 0;
+    int height = 0;
+    bool resizable = false;
+    std::optional<std::array<double, 2>> aspectRatio;
+};
+
+struct PluginInfo {
+    std::string id, name, vendor, version, sdkVersion;
+    PluginKind kind = PluginKind::effect;
+    std::string vst3ClassId;
+    std::string auType, auSubtype, auManufacturer;
+    std::optional<UiInfo> ui;
+};
+
+enum class PortKind { audio, midi };
+
+struct Bus {
+    std::string id;
+    bool isInput = false;
+    PortKind kind = PortKind::audio;
+    int channels = 0;  // 0 for MIDI buses.
+    bool main = false;
+};
+
+enum class ScaleKind { linear, log, skew };
+
+struct Scale {
+    ScaleKind kind = ScaleKind::linear;
+    double center = 0;  // skew only: the value at normalized 0.5.
+};
+
+enum class ParamType { float_, int_, bool_, choice };
+
+// Values are held as real-unit doubles: bool is 0/1 and choice is the option index.
+struct Parameter {
+    std::string id, name, group, unit;  // Empty group or unit means null.
+    uint32_t hostId = 0;
+    ParamType type = ParamType::float_;
+    double min = 0, max = 1, defaultValue = 0;
+    Scale scale;
+    double step = 0;  // 0 means continuous.
+    double smoothingMs = 0;
+    std::vector<std::string> options;
+    bool automatable = true;
+    bool isBypass = false;
+    bool changesLatency = false;
+};
+
+struct Node {
+    std::string id, type;
+    int version = 1;
+    std::optional<SettingValue> bypass;
+    std::map<std::string, SettingValue, std::less<>> settings;
+};
+
+struct PortRef {
+    std::string node, port;
+};
+
+struct Edge {
+    PortRef from, to;
+};
+
+enum class ResourceKind { impulse, sample, wavetable };
+
+struct Resource {
+    std::string id;
+    ResourceKind kind = ResourceKind::impulse;
+    std::optional<std::string> defaultPath;  // Relative to the plugin bundle.
+    bool userSelectable = false;
+};
+
+// Edges may also name the implicit boundary nodes sub_in (out, midiOut) and sub_out (in), which
+// are not listed in nodes.
+struct Subgraph {
+    std::string id;
+    std::vector<Node> nodes;
+    std::vector<Edge> edges;
+};
+
+enum class StreamKind { spectrum, meter, waveform, correlation, modValue };
+
+struct Stream {
+    std::string id, node;
+    StreamKind kind = StreamKind::spectrum;
+    int size = 0;  // spectrum only: the FFT size.
+};
+
+// State migration rules, applied in order to state older than `before`.
+struct RenameRule { std::map<std::string, std::string> ids; };  // Old id to new id.
+struct MapRule {
+    struct Ranges { std::array<double, 2> from, to; };
+    std::map<std::string, Ranges> ids;
+};
+struct RemoveRule { std::vector<std::string> ids; };
+struct SetRule { std::map<std::string, ConstValue> values; };
+
+struct Migration {
+    std::string before;
+    std::variant<RenameRule, MapRule, RemoveRule, SetRule> rule;
+};
+
+struct Graph {
+    PluginInfo plugin;
+    std::vector<Bus> buses;
+    std::vector<Parameter> parameters;
+    std::vector<Node> nodes;
+    std::vector<Edge> edges;
+    std::vector<Resource> resources;
+    std::vector<Subgraph> subgraphs;
+    std::vector<Stream> streams;
+    std::vector<Migration> migrations;
+
+    const Parameter* findParameter(std::string_view id) const;
+    const Bus* findBus(std::string_view id, bool isInput) const;
+    const Resource* findResource(std::string_view id) const;
+    const Subgraph* findSubgraph(std::string_view id) const;
+};
+
+struct ParseResult {
+    std::optional<Graph> graph;  // Set only when errors is empty.
+    std::vector<GraphError> errors;
+};
+
+// Reads and fully checks a graph.json document. Never throws on bad input.
+ParseResult parseGraph(std::string_view json);
+
+// FNV-1a 32-bit with the top bit cleared: the initial hostId for a parameter id.
+uint32_t hashHostId(std::string_view id);
+
+}  // namespace react2ap

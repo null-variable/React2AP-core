@@ -1,0 +1,157 @@
+// What a DSP block sees of the engine: its settings, its buffers and its lifecycle.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "engine/catalog.h"
+
+namespace react2ap {
+
+class ImpulseSlot;
+class StreamSource;
+
+// Values only change on a grid of 16 samples counted from activation, never from the start of a
+// buffer. That keeps the output independent of the host's buffer size.
+inline constexpr int controlInterval = 16;
+
+// Signals below -120 dBFS count as silence.
+inline constexpr float silenceLevel = 1e-6f;
+
+inline constexpr int64_t infiniteTail = std::numeric_limits<int64_t>::max();
+
+// One setting during one process call. Only float settings move; bool, choice and int settings hold
+// one value for the whole call. choice values are option indices.
+struct Setting {
+    std::vector<double> points{0.0};  // While moving: the value at each grid point around the call.
+    bool moving = false;
+    double maximum = 0;  // The largest value it can take, for sizing buffers.
+    std::vector<double> table;  // Only for table settings, which are constant.
+    const ImpulseSlot* impulse = nullptr;  // Only for resource settings. Outlives the block.
+
+    double value() const { return points[0]; }
+    double segmentStart(int segment) const { return points[moving ? static_cast<size_t>(segment) : 0]; }
+    double segmentEnd(int segment) const { return points[moving ? static_cast<size_t>(segment) + 1 : 0]; }
+};
+
+// The settings of one node. References stay valid for the life of the object, also when it is moved.
+class Settings {
+public:
+    explicit Settings(const BlockSpec& blockSpec) : spec(&blockSpec), values(blockSpec.settings.size()) {}
+
+    Setting& operator[](std::string_view name) { return values[indexOf(name)]; }
+    const Setting& operator[](std::string_view name) const { return values[indexOf(name)]; }
+
+private:
+    size_t indexOf(std::string_view name) const {
+        return static_cast<size_t>(spec->findSetting(name) - spec->settings.data());
+    }
+
+    const BlockSpec* spec;
+    std::vector<Setting> values;
+};
+
+// In a mono view both channel pointers are the same, so reading two channels always works.
+struct AudioView {
+    std::array<const float*, 2> channels{};
+    int channelCount = 1;
+    bool silent = true;
+};
+
+struct OutputView {
+    std::array<float*, 2> channels{};
+    int channelCount = 1;
+};
+
+// The nodes inside a structure block such as oversample or feedback. The block prepares, resets and
+// runs them.
+class SubgraphRunner {
+public:
+    virtual ~SubgraphRunner() = default;
+
+    // The sample rate is a whole multiple of the block's own. A block that feeds the output back to
+    // the input passes the delay of that loop, and delays inside get shorter by it where they can.
+    virtual void prepare(double sampleRate, int maxFrames, int channels, int loopDelay) = 0;
+    virtual void reset() = 0;
+    // `start` is ProcessArgs::start in samples of the subgraph. The result has as many channels as
+    // prepared and lasts until the next call.
+    virtual AudioView process(const AudioView& input, int start, int frames) = 0;
+    // Below 0 when the output is early because a delay inside was shortened.
+    virtual int latencySamples() const = 0;
+    virtual int64_t tailSamples() = 0;
+};
+
+struct PrepareInfo {
+    double sampleRate = 48000;
+    int maxFrames = 0;
+    int inputChannels = 1;  // Of the first audio input.
+    int outputChannels = 1;
+    SubgraphRunner* subgraph = nullptr;  // Only for structure blocks. Outlives the block.
+    bool hasSidechain = false;  // Whether anything is connected to the second audio input.
+};
+
+struct ProcessArgs {
+    std::span<const AudioView> inputs;  // The audio input ports in catalog order.
+    // The audio output ports in catalog order. The first may be the same memory as inputs[0] when the
+    // channel counts match.
+    std::span<const OutputView> outputs;
+    int frames = 0;
+    int phase = 0;  // Samples since the last grid point.
+    int start = 0;  // Samples since the start of the engine's chunk. Above 0 only inside subgraphs.
+    bool offline = false;  // Rendering, not playing: waiting for background work is fine.
+    std::optional<double> beat = std::nullopt;  // The song position at the first sample. Empty while the host is stopped.
+    double beatsPerSample = 0;
+
+    const OutputView& output() const { return outputs[0]; }
+};
+
+class Block {
+public:
+    virtual ~Block() = default;
+
+    // Allocates everything process needs. Settings already hold their starting values.
+    virtual void prepare(const PrepareInfo& info) = 0;
+    // Clears audio state and jumps to the current settings. Runs on the audio thread.
+    virtual void reset() = 0;
+    virtual void process(const ProcessArgs& args) = 0;
+
+    // Fixed between activations.
+    virtual int latencySamples() const { return 0; }
+    // How long the output stays above silence once the input is silent, latency not included. May be
+    // infiniteTail.
+    virtual int64_t tailSamples() const { return 0; }
+    // False while an input has no effect on the output. The engine then skips what feeds it.
+    virtual bool usesInput(size_t /*port*/) const { return true; }
+    // True while the answer of usesInput may change without a setting changing.
+    virtual bool isSwitching() const { return false; }
+
+    // Whether the block only listens. The engine then hands its input on without a copy, and process
+    // writes no output.
+    virtual bool passesInput() const { return false; }
+    // Takes the place of process while the engine skips the block, because of silence or a bypass.
+    virtual void sleep(bool /*bypassed*/) {}
+    // The analysis data for the screen, if there is any. Lives as long as the block.
+    virtual StreamSource* stream() { return nullptr; }
+};
+
+// Calls f(segment, first, count, phase) for each stretch between grid points. `first` is the index
+// in the buffer and `phase` the distance from the grid point the segment starts at.
+template <typename F>
+void forEachSegment(int phase, int frames, F&& f) {
+    int segment = 0;
+    for (int first = 0; first < frames; ++segment) {
+        const int count = std::min(controlInterval - phase, frames - first);
+        f(segment, first, count, phase);
+        first += count;
+        phase = 0;
+    }
+}
+
+}  // namespace react2ap
