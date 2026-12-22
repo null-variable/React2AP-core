@@ -2,6 +2,7 @@ add_executable(react2ap_tests
   main.cpp
   block_checks_test.cpp
   catalog_test.cpp
+  checksum_test.cpp
   engine_test.cpp
   filter_design_test.cpp
   graph_test.cpp
