@@ -1,11 +1,14 @@
 // Loads the built plugin and drives it the way a host does.
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "clap/clap.h"
