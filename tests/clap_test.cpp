@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "clap_host.h"
@@ -253,6 +256,37 @@ TEST_CASE("the clap host learns that saved screen data has changed") {
     screen.say(R"({"v":1,"t":"ui.set","data":{"tab":"eq"}})");
     CHECK(host.dirty == 1);
     CHECK(host.save().find("tab") != std::string::npos);
+}
+
+TEST_CASE("the clap host learns of a loaded preset") {
+    // Keeps the test out of the user's own presets.
+    struct Home {
+        explicit Home(const std::string& path) { setenv("HOME", path.c_str(), 1); }
+        ~Home() { setenv("HOME", before.c_str(), 1); }
+        std::string before = std::getenv("HOME") ? std::getenv("HOME") : "";
+    };
+    const Home home((fs::temp_directory_path() / "react2ap-clap-home").string());
+    Host host(leveled().json());
+    TestScreen screen(host);
+    const auto ask = [&](const std::string& method, const std::string& args) {
+        screen.messages.clear();
+        screen.say(R"({"v":1,"t":"call","req":1,"method":")" + method + R"(","args":{)" + args + "}}");
+        for (int i = 0; i < 10000 && screen.messages.empty(); ++i) {
+            if (host.callbackRequests.exchange(0) > 0) host.plugin->on_main_thread(host.plugin);
+            if (screen.messages.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK_MESSAGE(screen.lastHas(R"("t":"result")"), screen.last());
+    };
+    screen.set("level", "-30");
+    ask("preset.save", R"("name":"Quiet")");
+    screen.set("level", "0");
+    host.rescans = host.dirty = 0;
+    ask("preset.load", R"("id":"user:Quiet")");
+    CHECK(host.value("level") == doctest::Approx(0.5));
+    CHECK(host.rescans == 1);
+    CHECK(host.dirty == 1);
+    ask("preset.delete", R"("id":"user:Quiet")");
+    fs::remove_all(fs::temp_directory_path() / "react2ap-clap-home");
 }
 
 TEST_CASE("a clap plugin with a damaged graph opens no screen") {

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <string>
 
 namespace react2ap::test {
 
@@ -24,7 +25,10 @@ private:
     void* view;
 };
 
-// Gives the bundle a page that asks for a window of 800 x 500.
+// Gives the bundle a page that makes one call when it has connected. `args` is a JSON object.
+void writeCallingPage(const std::filesystem::path& bundle, const std::string& method, const std::string& args);
+
+// The page asks for a window of 800 x 500.
 void writeResizingPage(const std::filesystem::path& bundle);
 
 // Runs the main loop until `done`, for 30 seconds at most.

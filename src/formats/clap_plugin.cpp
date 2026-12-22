@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "bridge/bridge.h"
+#include "bridge/presets.h"
 #include "clapwrapper/wrapper_host.h"
 #include "engine/engine.h"
 #include "engine/parameter_text.h"
@@ -74,6 +75,7 @@ public:
                 if (self(p).session) {
                     self(p).session->update();
                     if (self(p).session->takeChange()) self(p).markDirty();
+                    self(p).presets->update();
                 }
                 self(p).offerEdits();
                 return true;
@@ -144,6 +146,7 @@ private:
         outputsNow.resize(outputPorts.size());
         events.reserve(eventCapacity);
         session.emplace(*engine, bundle.resources, [this] { host->request_callback(host); });
+        presets.emplace(bundle.resources / "presets", userPresetFolder(graph.plugin), [this] { host->request_callback(host); });
         connectBridge();
         return true;
     }
@@ -163,7 +166,7 @@ private:
             edits.push({kind, i, value});
             offerEdits();
         };
-        bridge.emplace(*engine, *session, hostInfo(),
+        bridge.emplace(*engine, *session, *presets, hostInfo(),
                        BridgeCallbacks{[this](const std::string& text) {
                                            if (sendToScreen) sendToScreen(screen, text.data(), text.size());
                                        },
@@ -177,7 +180,11 @@ private:
                                        },
                                        [push](size_t i) { push(Edit::Kind::end, i, 0); }, [this] { markDirty(); },
                                        [this](ScreenSize wanted) { return requestSize(wanted); },
-                                       [](FileDialog::Done done) { return openDialog(std::move(done)); }});
+                                       [](FileDialog::Done done) { return openDialog(std::move(done)); },
+                                       [this] {
+                                           stateReplaced();
+                                           markDirty();
+                                       }});
     }
 
     static std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
@@ -210,6 +217,13 @@ private:
 #else
         return {};
 #endif
+    }
+
+    // After a state or a preset has been loaded.
+    void stateReplaced() {
+        if (offline) session->finishLoading();
+        if (hostParams) hostParams->rescan(host, CLAP_PARAM_RESCAN_VALUES);
+        restartIfNeeded();
     }
 
     void markDirty() {
@@ -653,9 +667,7 @@ private:
             }
             std::string message;
             const bool readable = me.session->restore(bytes, message);
-            if (me.offline) me.session->finishLoading();
-            if (me.hostParams) me.hostParams->rescan(me.host, CLAP_PARAM_RESCAN_VALUES);
-            me.restartIfNeeded();
+            me.stateReplaced();
             me.bridge->stateRestored(readable ? std::nullopt : std::optional(message));
             return readable;
         });
@@ -671,6 +683,7 @@ private:
 
     std::unique_ptr<Engine> engine;  // Null without a usable graph.
     std::optional<Session> session;
+    std::optional<Presets> presets;  // There when the session is.
     std::optional<std::vector<std::byte>> untouchedState;
     std::unordered_map<clap_id, size_t> parameterByHostId;
     std::vector<AudioPort> inputPorts, outputPorts;  // In the order the host sees.

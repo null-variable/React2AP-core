@@ -1,5 +1,6 @@
 #include "bridge/bridge.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -7,11 +8,13 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "engine/parameter_text.h"
+#include "platform/files.h"
 #include "rendering.h"
 
 using namespace react2ap;
@@ -47,10 +50,22 @@ struct TestDialog final : FileDialog {
     int& count;
 };
 
+// Holds the presets, and is gone after the test.
+struct PresetFolder {
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() / ("react2ap-bridge-" + std::to_string(reinterpret_cast<uintptr_t>(this)));
+    ~PresetFolder() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
 // Plays the part of the page and of the host.
 struct Screen {
     std::unique_ptr<Engine> engine = makeEngine(screenDocument());
     Session session{*engine, "."};
+    PresetFolder folder;
+    Presets presets{folder.path / "factory", folder.path / "user"};
     std::vector<std::string> sent;
     std::string edits;  // What the host was told.
     ScreenSize asked;                   // For the window.
@@ -60,7 +75,7 @@ struct Screen {
     std::optional<Bridge> bridge;
 
     explicit Screen(const std::string& format = "clap") {
-        bridge.emplace(*engine, session, HostInfo{"Test", {}, format, false},
+        bridge.emplace(*engine, session, presets, HostInfo{"Test", {}, format, false},
                        BridgeCallbacks{[this](const std::string& text) { sent.push_back(text); },
                                        [this](size_t i) { edits += "begin" + std::to_string(i) + " "; },
                                        [this](size_t i, double) { edits += "set" + std::to_string(i) + " "; },
@@ -73,7 +88,8 @@ struct Screen {
                                        [this](FileDialog::Done done) {
                                            choose = std::move(done);
                                            return std::make_unique<TestDialog>(dialogs);
-                                       }});
+                                       },
+                                       [this] { edits += "preset "; }});
     }
 
     void connect() {
@@ -84,6 +100,14 @@ struct Screen {
     void say(const std::string& fields) { bridge->receive(R"({"v":1,)" + fields + "}"); }
 
     void update() { bridge->update(1.0 / Bridge::frameRate); }
+
+    // Until the files have been used and the screen has its answer.
+    void await() {
+        for (int i = 0; i < 10000 && sent.empty(); ++i) {
+            presets.update();
+            if (sent.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
 
     // The one message since the last call.
     Value only() {
@@ -444,6 +468,110 @@ TEST_CASE("an auv3 takes only files that fit into its state") {
         screen.choose(file.path);
         if (std::string(format) == "auv3") CHECK(screen.error() == "E_RESOURCE_TOO_LARGE 1");
         else CHECK(textOf(screen.only()["value"]["status"]) == "loading");
+    }
+}
+
+TEST_CASE("presets are saved, listed, loaded and deleted") {
+    namespace fs = std::filesystem;
+    Screen screen;
+    screen.connect();
+    int req = 0;
+    const auto ask = [&](const std::string& method, const std::string& args) {
+        screen.say(call(++req, method, args));
+        screen.await();
+    };
+    const auto result = [&] {
+        const auto message = screen.only();
+        REQUIRE(textOf(message["t"]) == "result");
+        CHECK(message["req"].getWithDefault<int64_t>(0) == req);
+        return choc::json::toString(message["value"]);
+    };
+    const auto error = [&] {
+        const auto text = screen.error();
+        CHECK(text.ends_with(" " + std::to_string(req)));
+        return text.substr(0, text.find(' '));
+    };
+    const auto json = [](const std::string& text) { return choc::json::toString(parsed(text)); };
+    const std::string warm = R"({"id":"user:Warm","name":"Warm","source":"user"})";
+
+    ask("preset.list", "");
+    CHECK(result() == "[]");
+    screen.engine->parameters().set(0, -6);
+    screen.say(R"("t":"ui.set","data":{"tab":"eq"})");
+    ask("preset.save", R"("name":"Warm")");
+    CHECK(result() == json(warm));
+    const auto file = screen.folder.path / "user" / "Warm.r2preset";
+    REQUIRE(fs::is_regular_file(file));
+    fs::create_directories(screen.folder.path / "factory");
+    fs::copy_file(file, screen.folder.path / "factory" / "Init.r2preset");
+    ask("preset.list", "");
+    CHECK(result() == json(R"([{"id":"factory:Init","name":"Init","source":"factory"},)" + warm + "]"));
+
+    screen.engine->parameters().set(0, -30);
+    screen.say(R"("t":"ui.set","data":{"tab":"later"})");
+    screen.takeEdits();
+    SUBCASE("loading keeps the screen's part") {
+        for (const std::string id : {"user:Warm", "factory:Init"}) {
+            screen.engine->parameters().set(0, -30);
+            ask("preset.load", R"("id":")" + id + "\"");
+            CHECK(screen.takeEdits() == "preset ");
+            REQUIRE(screen.sent.size() == 2);
+            const auto hello = parsed(screen.sent[0]);
+            CHECK(textOf(hello["t"]) == "hello");
+            CHECK(textOf(hello["ui"]["tab"]) == "later");
+            CHECK(screen.engine->parameters().get(0) == -6);
+            screen.sent.erase(screen.sent.begin());
+            CHECK(result() == "null");
+        }
+    }
+    SUBCASE("a preset with the same name is replaced") {
+        ask("preset.save", R"("name":"Warm")");
+        CHECK(result() == json(warm));
+        screen.engine->parameters().set(0, 0);
+        ask("preset.load", R"("id":"user:Warm")");
+        CHECK(screen.engine->parameters().get(0) == -30);
+    }
+    SUBCASE("only the user's presets can be deleted") {
+        ask("preset.delete", R"("id":"factory:Init")");
+        CHECK(error() == "E_READ_ONLY");
+        ask("preset.delete", R"("id":"user:Warm")");
+        CHECK(result() == "null");
+        CHECK(!fs::exists(file));
+        ask("preset.delete", R"("id":"user:Warm")");
+        CHECK(error() == "E_PRESET_NOT_FOUND");
+        ask("preset.list", "");
+        CHECK(result() == json(R"([{"id":"factory:Init","name":"Init","source":"factory"}])"));
+    }
+    SUBCASE("an id does not lead out of the folder") {
+        for (const std::string id : {"user:../factory/Init", "user:", "Warm", ""}) {
+            ask("preset.load", R"("id":")" + id + "\"");
+            CHECK(error() == "E_PRESET_NOT_FOUND");
+        }
+    }
+    SUBCASE("names have to fit a file") {
+        for (const auto& name : {std::string(), std::string("a/b"), std::string("a:b"), std::string(".."), std::string(65, 'a')}) {
+            ask("preset.save", R"("name":")" + name + "\"");
+            CHECK(error() == "E_BAD_ARGS");
+        }
+        std::string longest;
+        for (int i = 0; i < 64; ++i) longest += "홀";
+        ask("preset.save", R"("name":")" + longest + "\"");
+        CHECK(result() == json(R"({"id":"user:)" + longest + R"(","name":")" + longest + R"(","source":"user"})"));
+        CHECK(fs::is_regular_file(screen.folder.path / "user" / fromUtf8(longest + ".r2preset")));
+    }
+    SUBCASE("a damaged file changes nothing") {
+        std::ofstream(file, std::ios::binary) << "damaged";
+        ask("preset.load", R"("id":"user:Warm")");
+        CHECK(error() == "E_IO");
+        CHECK(screen.engine->parameters().get(0) == -30);
+        CHECK(screen.takeEdits().empty());
+    }
+    SUBCASE("a new page does not get the answers of the last one") {
+        screen.say(call(++req, "preset.load", R"("id":"user:Warm")"));
+        screen.connect();
+        ask("preset.list", "");
+        CHECK(result().find("user:Warm") != std::string::npos);
+        CHECK(screen.engine->parameters().get(0) == -30);
     }
 }
 

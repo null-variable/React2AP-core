@@ -64,6 +64,11 @@ std::string perChannel(const std::array<float, 2>& values, int channels) {
     return "[" + list + "]";
 }
 
+std::string presetJson(const Preset& preset) {
+    return R"({"id":)" + jsonString(preset.id()) + R"(,"name":)" + jsonString(preset.name) + R"(,"source":)" +
+           (preset.source == PresetSource::factory ? R"("factory"})" : R"("user"})");
+}
+
 struct StreamWriter {
     std::string operator()(const SpectrumData& data) const { return packed(data.decibels); }
     std::string operator()(const MeterData& data) const {
@@ -145,8 +150,8 @@ private:
 
 }  // namespace
 
-Bridge::Bridge(Engine& newEngine, Session& newSession, HostInfo newHost, BridgeCallbacks newCallbacks)
-    : engine(newEngine), session(newSession), host(std::move(newHost)), callbacks(std::move(newCallbacks)),
+Bridge::Bridge(Engine& newEngine, Session& newSession, Presets& newPresets, HostInfo newHost, BridgeCallbacks newCallbacks)
+    : engine(newEngine), session(newSession), presets(newPresets), host(std::move(newHost)), callbacks(std::move(newCallbacks)),
       parameters(newEngine.graph().parameters.size()), sentResources(newEngine.graph().resources.size()) {}
 
 Bridge::~Bridge() { disconnect(); }
@@ -156,13 +161,26 @@ void Bridge::disconnect() {
     clearSubscriptions();
     dialog.reset();
     connected = false;
+    ++connection;
 }
 
 // ---- From the screen
 
+template <typename Work>
+void Bridge::reportErrors(const std::optional<int32_t>& req, Work&& work) {
+    try {
+        work();
+    } catch (MessageError& error) {
+        error.req = req;
+        sendError(error);
+    } catch (const std::exception& error) {
+        sendError({"E_INTERNAL", error.what(), req});
+    }
+}
+
 void Bridge::receive(std::string_view text) {
     std::optional<int32_t> req;
-    try {
+    reportErrors(req, [&] {
         const auto parsed = parseMessage(text);
         const auto* error = std::get_if<MessageError>(&parsed);
         const auto* good = std::get_if<Message>(&parsed);
@@ -175,12 +193,7 @@ void Bridge::receive(std::string_view text) {
         }
         if (const auto* request = std::get_if<CallMessage>(good)) req = request->req;
         std::visit([this](const auto& content) { handle(content); }, *good);
-    } catch (MessageError& error) {
-        error.req = req;
-        sendError(error);
-    } catch (const std::exception& error) {
-        sendError({"E_INTERNAL", error.what(), req});
-    }
+    });
 }
 
 void Bridge::handle(const ReadyMessage&) {
@@ -242,6 +255,7 @@ void Bridge::handle(const ParamEndMessage& content) {
 
 void Bridge::handle(const CallMessage& content) {
     if (content.method == "resource.choose") return chooseResource(content);
+    if (content.method.starts_with("preset.")) return callPreset(content);
     sendResult(content.req, call(content));
 }
 
@@ -256,16 +270,56 @@ void Bridge::chooseResource(const CallMessage& content) {
     if (dialog) fail("E_BUSY", "A file dialog is open already");
     dialog = callbacks.chooseFile([this, id, req = content.req](const std::optional<std::filesystem::path>& file) {
         const auto closing = std::move(dialog);  // Until the end, as it may own this function.
-        try {
-            sendResult(req, file ? useFile(id, *file) : "null");
-        } catch (MessageError& error) {
-            error.req = req;
-            sendError(error);
-        } catch (const std::exception& error) {
-            sendError({"E_INTERNAL", error.what(), req});
-        }
+        reportErrors(req, [&] { sendResult(req, file ? useFile(id, *file) : "null"); });
     });
     if (!dialog) fail("E_INTERNAL", "There is no file dialog here");
+}
+
+void Bridge::callPreset(const CallMessage& content) {
+    const auto answerWith = [&](auto toValue) -> Presets::Done {
+        return [this, toValue, req = content.req, asked = connection](const PresetAnswer& answer) {
+            if (asked != connection) return;
+            reportErrors(req, [&] {
+                if (answer.error) throw MessageError(*answer.error);
+                sendResult(req, toValue(answer));
+            });
+        };
+    };
+    if (content.method == "preset.list") {
+        const Arguments args(content.args, {});
+        presets.list(answerWith([](const PresetAnswer& answer) {
+            std::string list;
+            for (const auto& preset : answer.presets) append(list, presetJson(preset));
+            return "[" + list + "]";
+        }));
+    } else if (content.method == "preset.load") {
+        const Arguments args(content.args, {"id"});
+        presets.load(args.text("id"), answerWith([this](const PresetAnswer& answer) {
+            loadPreset(answer.state);
+            return std::string("null");
+        }));
+    } else if (content.method == "preset.save") {
+        const Arguments args(content.args, {"name"});
+        const auto name = args.text("name");
+        auto state = session.savePreset();
+        if (!state) fail("E_INTERNAL", "The state is too long to save");
+        presets.save(name, std::move(*state), answerWith([](const PresetAnswer& answer) {
+            return presetJson(answer.presets.front());
+        }));
+    } else if (content.method == "preset.delete") {
+        const Arguments args(content.args, {"id"});
+        presets.remove(args.text("id"), answerWith([](const PresetAnswer&) { return std::string("null"); }));
+    } else {
+        sendResult(content.req, call(content));
+    }
+}
+
+// The screen gets the new values before the result, so that they are there when the call ends.
+void Bridge::loadPreset(const std::vector<std::byte>& state) {
+    std::string problem;
+    if (!session.loadPreset(state, problem)) fail("E_IO", "The preset cannot be used. " + problem);
+    callbacks.presetLoaded();
+    sendHello();
 }
 
 std::string Bridge::useFile(const std::string& resource, const std::filesystem::path& file) {

@@ -155,6 +155,20 @@ TEST_CASE("default resources come from the bundle") {
     CHECK(session.save().value().size() < 1000);
 }
 
+TEST_CASE("a preset with the same files does not load them again") {
+    const Folder folder;
+    folder.wav("default.wav", 16384);
+    const auto engine = makeEngine(convolver(R"("default.wav")"));
+    Session session(*engine, folder.path);
+    session.finishLoading();
+    REQUIRE(session.status(0) == ResourceStatus::ready);
+    const auto preset = session.savePreset();
+    REQUIRE(preset);
+    std::string message;
+    CHECK(session.loadPreset(*preset, message));
+    CHECK(session.status(0) == ResourceStatus::ready);
+}
+
 TEST_CASE("large files are saved as a path") {
     const Folder folder;
     const auto file = folder.wav("big.wav", 16384, static_cast<uint32_t>(maxEmbeddedFile));

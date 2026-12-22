@@ -2,34 +2,19 @@
 
 #include <algorithm>
 #include <exception>
-#include <fstream>
 #include <set>
 #include <utility>
 
 #include "engine/json.h"
+#include "platform/files.h"
 #include "resources/impulse.h"
 
 namespace react2ap {
 namespace {
 
-std::string toUtf8(const std::filesystem::path& path) {
-    const auto text = path.u8string();
-    return {text.begin(), text.end()};
-}
-
-std::filesystem::path fromUtf8(const std::string& text) {
-    return std::filesystem::path(std::u8string(text.begin(), text.end()));
-}
-
 std::shared_ptr<const ResourceFile> readFile(const std::filesystem::path& path) {
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) return nullptr;
-    const auto size = std::filesystem::file_size(path, error);
-    if (error) return nullptr;
-    std::ifstream in(path, std::ios::binary);
-    std::vector<std::byte> bytes(static_cast<size_t>(size));
-    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-    return in ? std::make_shared<ResourceFile>(std::move(bytes)) : nullptr;
+    auto bytes = readBytes(path);
+    return bytes ? std::make_shared<ResourceFile>(std::move(*bytes)) : nullptr;
 }
 
 }  // namespace
@@ -105,8 +90,28 @@ std::optional<std::vector<std::byte>> Session::save() {
     readParameters();
     if (unreadable && state.parameters == parametersThen) return unreadable;
     unreadable.reset();
+    return write(state);
+}
+
+std::optional<std::vector<std::byte>> Session::savePreset() {
+    readParameters();
+    auto preset = state;
+    preset.ui.clear();
+    return write(preset);
+}
+
+// `saved` has the resources of the current state.
+std::optional<std::vector<std::byte>> Session::write(const PluginState& saved) {
     if (std::exchange(filesChanged, false)) files = EmbeddedFiles(state.resources);
-    return writeState(engine.graph(), state, files);
+    return writeState(engine.graph(), saved, files);
+}
+
+bool Session::loadPreset(std::span<const std::byte> bytes, std::string& message) {
+    auto loaded = readState(engine.graph(), bytes, message);
+    if (!loaded) return false;
+    loaded->ui = state.ui;
+    use(std::move(*loaded));
+    return true;
 }
 
 bool Session::restore(std::span<const std::byte> bytes, std::string& message) {
@@ -117,19 +122,22 @@ bool Session::restore(std::span<const std::byte> bytes, std::string& message) {
         for (const auto& parameter : engine.graph().parameters) loaded->parameters.push_back(parameter.defaultValue);
         loaded->resources.resize(slots.size());
     }
-    state = std::move(*loaded);
-    choiceSaved = false;
-    filesChanged = true;
-    engine.parameters().restore(state.parameters);
-    for (size_t i = 0; i < slots.size(); ++i) useResource(i);
-
-    unreadable.reset();
+    use(std::move(*loaded));
     if (!readable) {
         unreadable.emplace(bytes.begin(), bytes.end());
         readParameters();
         parametersThen = state.parameters;
     }
     return readable;
+}
+
+void Session::use(PluginState next) {
+    state = std::move(next);
+    unreadable.reset();
+    choiceSaved = false;
+    filesChanged = true;
+    engine.parameters().restore(state.parameters);
+    for (size_t i = 0; i < slots.size(); ++i) useResource(i);
 }
 
 // Makes the engine use what the state says.
@@ -153,6 +161,7 @@ void Session::useResource(size_t index) {
         case ResourceSource::none: return stop(ResourceStatus::empty);
         case ResourceSource::default_:
             if (!spec.defaultPath) return stop(ResourceStatus::empty);
+            if (slot.playing && slot.playsDefault) return stop(ResourceStatus::ready);
             next.path = bundle / fromUtf8(*spec.defaultPath);
             break;
         case ResourceSource::embedded:
@@ -221,6 +230,7 @@ void Session::finish() {
     slot.problem = done.impulse || done.missing ? std::string() : done.message;
     slot.playing.reset();
     if (done.impulse) slot.playing = done.file->hash;
+    slot.playsDefault = current.source == ResourceSource::default_;
     engine.setImpulse(engine.graph().resources[done.resource].id, done.impulse);
 }
 

@@ -62,6 +62,11 @@ public:
     // returns the same bytes again until a parameter or resource changes, so that nothing is lost.
     bool restore(std::span<const std::byte> bytes, std::string& message);
 
+    // A preset is a state without the screen's part. Loading one keeps that part, and changes nothing
+    // when it fails.
+    std::optional<std::vector<std::byte>> savePreset();
+    bool loadPreset(std::span<const std::byte> bytes, std::string& message);
+
 private:
     struct Job {
         size_t resource = 0;
@@ -80,10 +85,13 @@ private:
         uint64_t ticket = 0;  // Goes up with every request, which makes earlier jobs out of date.
         std::optional<Job> waiting;
         std::optional<Sha256> playing;  // The file the engine uses.
+        bool playsDefault = false;      // Whether that is the default one.
     };
 
     const Resource* findChoosable(std::string_view id) const;
     void readParameters();
+    std::optional<std::vector<std::byte>> write(const PluginState& saved);
+    void use(PluginState next);
     void useResource(size_t index);
     void request(size_t index, Job next);
     void startNext();

@@ -4,6 +4,7 @@
 #import <CoreAudioKit/CoreAudioKit.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -197,6 +198,36 @@ TEST_CASE("the screen changes the size of the auv3 view") {
         CHECK(NSEqualSizes(view.subviews.firstObject.frame.size, NSMakeSize(800, 500)));
         [view removeFromSuperview];
         [window close];
+        fs::remove_all(bundle / "Contents" / "Resources" / "ui");
+    }
+}
+
+TEST_CASE("the auv3 host sees the values of a loaded preset") {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        Host clap(graphJson());
+        clap.activate();
+        clap.run(1, 512, 512, {{0, "level", 0.25}});
+        Auv3Host au;
+        const auto bundle = bundleFolder() / fs::path(REACT2AP_AUV3_BINARY).parent_path().parent_path().parent_path().filename();
+        const auto presets = bundle / "Contents" / "Resources" / "presets";
+        fs::create_directories(presets);
+        std::ofstream(presets / "Quiet.r2preset", std::ios::binary) << clap.save();
+        writeCallingPage(bundle, "preset.load", R"({"id":"factory:Quiet"})");
+        AUParameter* level = [au.unit.parameterTree parameterWithAddress:hashHostId("level")];
+        CHECK(level.value == 1);
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 400)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        NSView* view = au.controller.view;
+        [window.contentView addSubview:view];
+        CHECK(runUntil([&] { return std::abs(level.value - 0.25) < 1e-6; }));
+        CHECK(au.save() == clap.save());
+        [view removeFromSuperview];
+        [window close];
+        fs::remove_all(presets);
         fs::remove_all(bundle / "Contents" / "Resources" / "ui");
     }
 }

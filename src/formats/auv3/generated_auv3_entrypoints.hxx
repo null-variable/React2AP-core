@@ -5,6 +5,11 @@
 
 #import "detail/auv3/auv3_audiounit.h"
 
+// Called on the main thread after the plugin has changed its values itself, as when it loads a preset.
+@interface ClapAUv3AudioUnit (ParameterValues)
+- (void)_notifyParameterValuesChanged;
+@end
+
 // Keeps the state under the same key as the AUv2 plugin instead of the one that clap-wrapper uses.
 @interface React2APAudioUnitV3 : ClapAUv3AudioUnit
 @end
@@ -23,9 +28,17 @@
     state[@"clapState"] = [bytes isKindOfClass:NSData.class] ? bytes : nil;
     [state removeObjectForKey:@"react2ap"];
     [super setFullState:state];
+    [self refreshParameters];
+}
 
-    // clap-wrapper leaves the old values in the parameter objects, where hosts read them. The plugin has
-    // the new ones already, and must not get them back rounded to float.
+- (void)_notifyParameterValuesChanged {
+    [self refreshParameters];
+    [super _notifyParameterValuesChanged];
+}
+
+// clap-wrapper leaves the old values in the parameter objects, where hosts read them. The plugin has the
+// new ones already, and must not get them back rounded to float.
+- (void)refreshParameters {
     AUParameterTree* tree = self.parameterTree;
     const AUImplementorValueObserver observer = tree.implementorValueObserver;
     tree.implementorValueObserver = ^(AUParameter*, AUValue) {};

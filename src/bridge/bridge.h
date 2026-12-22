@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "bridge/message.h"
+#include "bridge/presets.h"
 #include "bridge/screen.h"
 #include "engine/engine.h"
 #include "engine/session.h"
@@ -52,6 +53,7 @@ struct BridgeCallbacks {
     std::function<std::optional<ScreenSize>(ScreenSize)> resize;
     // Null when there is no dialog to show.
     std::function<std::unique_ptr<FileDialog>(FileDialog::Done)> chooseFile;
+    std::function<void()> presetLoaded;  // All parameters and resources may have changed.
 };
 
 class Bridge {
@@ -59,8 +61,9 @@ public:
     // How often update() is meant to be called, in Hz.
     static constexpr int frameRate = 60;
 
-    // The engine and the session must outlive the bridge.
-    Bridge(Engine& engine, Session& session, HostInfo host, BridgeCallbacks callbacks);
+    // The engine, the session and the presets must outlive the bridge, and the presets must not be
+    // updated after its end.
+    Bridge(Engine& engine, Session& session, Presets& presets, HostInfo host, BridgeCallbacks callbacks);
     ~Bridge();
     Bridge(const Bridge&) = delete;
     Bridge& operator=(const Bridge&) = delete;
@@ -97,9 +100,16 @@ private:
     void handle(const UiSetMessage& message);
     void handle(const UiVisibleMessage& message);
 
+    // Sends what `work` throws as the error of the call `req`.
+    template <typename Work>
+    void reportErrors(const std::optional<int32_t>& req, Work&& work);
+
     // The result as JSON.
     std::string call(const CallMessage& message);
     void sendResult(int32_t req, const std::string& value);
+    // Answered when the files have been used.
+    void callPreset(const CallMessage& message);
+    void loadPreset(const std::vector<std::byte>& state);
     // Answered when the user has chosen.
     void chooseResource(const CallMessage& message);
     std::string useFile(const std::string& resource, const std::filesystem::path& file);
@@ -121,11 +131,13 @@ private:
 
     Engine& engine;
     Session& session;
+    Presets& presets;
     HostInfo host;
     const BridgeCallbacks callbacks;
     std::optional<AudioInfo> audio;  // Empty before the first activation.
 
     bool connected = false;
+    uint64_t connection = 0;  // Goes up with every end, so that late answers do not reach the next page.
     bool visible = true;
     std::vector<ParameterStatus> parameters;
     std::vector<std::string> sentResources;

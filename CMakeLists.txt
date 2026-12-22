@@ -91,7 +91,8 @@ target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
   react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
 
 # The messages between the plugin's screen and the engine.
-add_library(react2ap_bridge STATIC src/bridge/bridge.cpp src/bridge/message.cpp src/bridge/screen.cpp)
+add_library(react2ap_bridge STATIC
+  src/bridge/bridge.cpp src/bridge/message.cpp src/bridge/presets.cpp src/bridge/screen.cpp)
 target_compile_definitions(react2ap_bridge PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_bridge PUBLIC react2ap_engine react2ap_choc)
 
