@@ -71,6 +71,7 @@ add_library(react2ap_engine STATIC
   src/engine/node_graph_process.cpp
   src/engine/parameters.cpp
   src/engine/semver.cpp
+  src/engine/session.cpp
   src/engine/state.cpp
   src/platform/background.cpp
   src/platform/realtime_pool.cpp
