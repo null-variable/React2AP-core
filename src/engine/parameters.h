@@ -44,6 +44,8 @@ public:
     // Returns the chunk's length. It ends at `limit` or earlier.
     int extend(int offset, int limit);
     void endBuffer();
+    // Ends all movements at their targets and starts the grid again. Between buffers.
+    void reset();
 
     int phase() const { return chunkPhase; }
     bool isMoving(size_t index) const { return tracks[index].ramping; }

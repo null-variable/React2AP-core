@@ -124,6 +124,8 @@ public:
 
     // ---- For the engine, which runs the top-level graph chunk by chunk
 
+    // Forgets all sound, without allocating.
+    void clear();
     // Frees everything prepare allocated.
     void release();
     // Brings the settings to `start`, counted from the beginning of the engine's chunk in samples of

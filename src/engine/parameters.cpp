@@ -143,6 +143,17 @@ void ParameterStore::endBuffer() {
     pendingEvents = {};
 }
 
+void ParameterStore::reset() {
+    for (auto& track : tracks) {
+        track.goal = track.from = track.to = track.target;
+        track.position = toRampDomain(*track.spec, track.target);
+        track.ticksLeft = 0;
+        track.ramping = track.jumps = false;
+    }
+    pointCount = 0;
+    chunkPhase = nextPhase = 0;
+}
+
 void ParameterStore::applyEvents(int until) {
     while (!pendingEvents.empty() && pendingEvents.front().offset <= until) {
         const auto event = pendingEvents.front();

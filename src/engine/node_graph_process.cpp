@@ -20,13 +20,17 @@ void blend(const AudioView& wet, const AudioView& dry, const BypassSwitch& bypas
 
 }  // namespace
 
+// Everything else is cleared when a node starts to run or a port is used again.
+void NodeGraph::clear() {
+    for (auto& n : nodes) {
+        n.needed = n.running = false;
+        n.quietInput = n.quietOutput = 0;
+        for (auto& port : n.inputs) port.used = false;
+    }
+}
+
 AudioView NodeGraph::process(const AudioView& input, int start, int frames) {
-    if (fresh)
-        for (auto& n : nodes) {
-            n.needed = n.running = false;
-            n.quietInput = n.quietOutput = 0;
-            for (auto& port : n.inputs) port.used = false;
-        }
+    if (fresh) clear();
 
     const auto out = result.output();
     bool silent = true;
