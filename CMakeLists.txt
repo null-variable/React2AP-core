@@ -16,6 +16,13 @@ if(APPLE)
   enable_language(OBJC OBJCXX)  # clap-wrapper
 endif()
 
+# For the dependencies too: the linker keeps one copy of each template function, and AddressSanitizer
+# reports overflows that are not there when that copy comes from code built without it.
+if(REACT2AP_SANITIZE)
+  add_compile_options(-fsanitize=${REACT2AP_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${REACT2AP_SANITIZE})
+endif()
+
 include(cmake/dependencies.cmake)
 
 add_library(react2ap_options INTERFACE)
@@ -23,11 +30,6 @@ if(MSVC)
   target_compile_options(react2ap_options INTERFACE /W4 /utf-8)
 else()
   target_compile_options(react2ap_options INTERFACE -Wall -Wextra -Wpedantic -Wshadow)
-  if(REACT2AP_SANITIZE)
-    target_compile_options(react2ap_options INTERFACE
-      -fsanitize=${REACT2AP_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer)
-    target_link_options(react2ap_options INTERFACE -fsanitize=${REACT2AP_SANITIZE})
-  endif()
 endif()
 
 add_library(react2ap_engine STATIC
