@@ -15,7 +15,8 @@ cmake --build --preset debug
 ./build/debug/tests/react2ap_tests
 ```
 
-Presets: `debug`, `asan` (address and undefined behaviour sanitizers) and `release`.
+Presets: `debug`, `asan` (address and undefined behaviour sanitizers), `tsan` (thread
+sanitizer) and `release`.
 
 | Target | Use |
 | --- | --- |
