@@ -85,7 +85,7 @@ std::string problem(const Graph& graph, const Bytes& bytes) {
 TEST_CASE("a state survives saving and loading") {
     const auto graph = graphWith();
     PluginState state;
-    state.parameters = {-12.3, 1, 1};
+    state.parameters = {static_cast<double>(-12.3f), 1, 1};  // Floats are kept in single precision.
     state.resources.resize(3);
     // An odd length, so that the next file needs padding.
     const auto shared = std::make_shared<ResourceFile>(bytesOf("a file"));
