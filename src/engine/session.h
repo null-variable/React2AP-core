@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/engine.h"
@@ -36,6 +37,11 @@ public:
     bool update();
     // Blocks until all files are loaded, for rendering that starts right after a restore.
     void finishLoading();
+
+    // Whether there is such a resource and the user may choose its file.
+    bool isChoosable(std::string_view resource) const { return findChoosable(resource) != nullptr; }
+    // True once after a chosen file has become part of the state.
+    bool takeChange() { return std::exchange(choiceSaved, false); }
 
     // Both return false when there is no such resource or the user may not choose it. A file that is
     // being loaded replaces the current one, also in the state, only when it is ready.
@@ -91,6 +97,7 @@ private:
     std::vector<Slot> slots;
     EmbeddedFiles files;
     bool filesChanged = false;
+    bool choiceSaved = false;
     std::optional<std::vector<std::byte>> unreadable;
     std::vector<double> parametersThen;  // When the unreadable state came in.
 

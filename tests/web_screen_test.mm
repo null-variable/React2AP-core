@@ -3,11 +3,13 @@
 
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "bridge/screen.h"
 #include "clap_host.h"
 #include "doctest/doctest.h"
 #include "formats/clap_plugin.h"
+#include "test_view.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -186,6 +188,52 @@ TEST_CASE("the screen changes the size of the plugin's window") {
         ask(1600, 1000);
         CHECK(answer.find(R"("value":{"width":960,"height":600})") != std::string::npos);
         CHECK(NSEqualSizes(shown(), NSMakeSize(960, 600)));
+    }
+}
+
+TEST_CASE("the plugin opens and closes the system's file dialog") {
+    @autoreleasepool {
+        auto document = leveled();
+        document.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
+        Host host(document.json());
+        Window window(host);
+        const auto* calls = host.extension<ScreenExtension>(screenExtension);
+        REQUIRE(window.open());
+        std::vector<std::string> answers;
+        REQUIRE(calls->open(host.plugin, &answers, [](void* context, const char* text, size_t size) {
+            static_cast<std::vector<std::string>*>(context)->emplace_back(text, size);
+        }));
+        const auto say = [&](const std::string& text) { calls->receive(host.plugin, text.data(), text.size()); };
+        const auto choose = [&](int req) {
+            say(R"({"v":1,"t":"call","req":)" + std::to_string(req) + R"(,"method":"resource.choose","args":{"id":"room"}})");
+        };
+        const auto has = [&](const std::string& part) {
+            for (const auto& answer : answers)
+                if (answer.find(part) != std::string::npos) return true;
+            return false;
+        };
+        const auto panel = []() -> NSOpenPanel* {
+            for (NSWindow* shown in NSApp.windows)
+                if ([shown isKindOfClass:NSOpenPanel.class] && shown.visible) return static_cast<NSOpenPanel*>(shown);
+            return nil;
+        };
+        say(R"({"v":1,"t":"ready","protocol":"1.0","sdk":"1.0.0"})");
+
+        choose(1);
+        REQUIRE(runUntil([&] { return panel() != nil; }));
+        choose(2);
+        CHECK(has(R"("req":2,"code":"E_BUSY")"));
+        CHECK(!has(R"("req":1)"));
+        [panel() cancel:nil];
+        CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }));
+        CHECK(runUntil([&] { return panel() == nil; }));
+
+        // Closing the window closes the dialog, and nobody gets an answer.
+        choose(3);
+        REQUIRE(runUntil([&] { return panel() != nil; }));
+        window.gui->destroy(host.plugin);
+        CHECK(runUntil([&] { return panel() == nil; }));
+        CHECK(!has(R"("req":3)"));
     }
 }
 

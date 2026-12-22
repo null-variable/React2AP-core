@@ -99,8 +99,9 @@ add_library(react2ap_plugin STATIC src/formats/clap_plugin.cpp)
 target_link_libraries(react2ap_plugin PUBLIC
   react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_choc clap-wrapper-extensions)
 if(APPLE)
-  target_sources(react2ap_plugin PRIVATE src/platform/web_screen_mac.mm)
-  target_link_libraries(react2ap_plugin PUBLIC "-framework AppKit" "-framework WebKit")
+  target_sources(react2ap_plugin PRIVATE src/platform/file_dialog_mac.mm src/platform/web_screen_mac.mm)
+  target_link_libraries(react2ap_plugin PUBLIC
+    "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework WebKit")
 endif()
 
 # The plugin binary, the same for every plugin. The build tool adds graph.json and the screen to it.

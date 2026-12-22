@@ -118,6 +118,7 @@ bool Session::restore(std::span<const std::byte> bytes, std::string& message) {
         loaded->resources.resize(slots.size());
     }
     state = std::move(*loaded);
+    choiceSaved = false;
     filesChanged = true;
     engine.parameters().restore(state.parameters);
     for (size_t i = 0; i < slots.size(); ++i) useResource(i);
@@ -214,6 +215,7 @@ void Session::finish() {
                    embeds ? done.file : nullptr, toUtf8(done.path), done.file->bytes.size(), done.file->hash};
         limitEmbedded();
         filesChanged = true;
+        if (done.chosen) choiceSaved = true;
     }
     slot.status = done.impulse ? ResourceStatus::ready : done.missing ? ResourceStatus::missing : ResourceStatus::failed;
     slot.problem = done.impulse || done.missing ? std::string() : done.message;

@@ -4,7 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -30,6 +32,15 @@ struct AudioInfo {
     int latency = 0;  // In samples, as reported to the host.
 };
 
+// A dialog in which the user chooses a file. Deleting it closes it.
+class FileDialog {
+public:
+    // With nothing when the user cancels. Called at most once, never before the dialog has been returned
+    // and never after it is deleted. The call may delete it.
+    using Done = std::function<void(std::optional<std::filesystem::path>)>;
+    virtual ~FileDialog() = default;
+};
+
 // What the bridge needs from the plugin. Parameters are given by their index, values in their own unit.
 struct BridgeCallbacks {
     std::function<void(const std::string&)> send;  // One message to the screen.
@@ -39,6 +50,8 @@ struct BridgeCallbacks {
     std::function<void()> stateChanged;  // Something other than a parameter that is saved.
     // Returns the size the window has afterwards, or nothing when the host refuses.
     std::function<std::optional<ScreenSize>(ScreenSize)> resize;
+    // Null when there is no dialog to show.
+    std::function<std::unique_ptr<FileDialog>(FileDialog::Done)> chooseFile;
 };
 
 class Bridge {
@@ -86,6 +99,10 @@ private:
 
     // The result as JSON.
     std::string call(const CallMessage& message);
+    void sendResult(int32_t req, const std::string& value);
+    // Answered when the user has chosen.
+    void chooseResource(const CallMessage& message);
+    std::string useFile(const std::string& resource, const std::filesystem::path& file);
 
     size_t findParameter(const std::string& id) const;
     void beginEdit(size_t index);
@@ -115,6 +132,7 @@ private:
     std::set<std::string, std::less<>> streams;  // Subscribed.
     int64_t lastFrame = 0, lastAnswered = 0;
     double sinceFrame = 0;  // Seconds.
+    std::unique_ptr<FileDialog> dialog;  // While it is open.
 };
 
 }  // namespace react2ap

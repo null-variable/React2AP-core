@@ -5,6 +5,8 @@
 #include <bit>
 #include <cmath>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <span>
 #include <utility>
@@ -152,6 +154,7 @@ Bridge::~Bridge() { disconnect(); }
 void Bridge::disconnect() {
     endEdits();
     clearSubscriptions();
+    dialog.reset();
     connected = false;
 }
 
@@ -238,8 +241,50 @@ void Bridge::handle(const ParamEndMessage& content) {
 }
 
 void Bridge::handle(const CallMessage& content) {
-    const auto value = call(content);
-    callbacks.send(message("result", R"("req":)" + std::to_string(content.req) + R"(,"value":)" + value));
+    if (content.method == "resource.choose") return chooseResource(content);
+    sendResult(content.req, call(content));
+}
+
+void Bridge::sendResult(int32_t req, const std::string& value) {
+    callbacks.send(message("result", R"("req":)" + std::to_string(req) + R"(,"value":)" + value));
+}
+
+void Bridge::chooseResource(const CallMessage& content) {
+    const Arguments args(content.args, {"id"});
+    const auto id = args.text("id");
+    if (!session.isChoosable(id)) fail("E_UNKNOWN_RESOURCE", "There is no resource '" + id + "' that can be chosen");
+    if (dialog) fail("E_BUSY", "A file dialog is open already");
+    dialog = callbacks.chooseFile([this, id, req = content.req](const std::optional<std::filesystem::path>& file) {
+        const auto closing = std::move(dialog);  // Until the end, as it may own this function.
+        try {
+            sendResult(req, file ? useFile(id, *file) : "null");
+        } catch (MessageError& error) {
+            error.req = req;
+            sendError(error);
+        } catch (const std::exception& error) {
+            sendError({"E_INTERNAL", error.what(), req});
+        }
+    });
+    if (!dialog) fail("E_INTERNAL", "There is no file dialog here");
+}
+
+std::string Bridge::useFile(const std::string& resource, const std::filesystem::path& file) {
+    std::error_code error;
+    const bool isFile = std::filesystem::is_regular_file(file, error);
+    const auto size = isFile ? std::filesystem::file_size(file, error) : 0;
+    if (!isFile || error || !std::ifstream(file, std::ios::binary)) fail("E_IO", "The file cannot be read");
+
+    const auto index = static_cast<size_t>(engine.graph().findResource(resource) - engine.graph().resources.data());
+    // An AUv3 may not open the file again later, so the state has to have room for its content.
+    if (host.format == "auv3") {
+        uint64_t total = size;
+        for (size_t i = 0; i < sentResources.size(); ++i)
+            if (const auto& other = session.resource(i); i != index && other.file) total += other.file->bytes.size();
+        if (size > maxEmbeddedFile || total > maxEmbeddedTotal)
+            fail("E_RESOURCE_TOO_LARGE", "The file is too large to be saved with the plugin's state");
+    }
+    session.chooseFile(resource, file);
+    return resourceJson(index);
 }
 
 std::string Bridge::call(const CallMessage& content) {

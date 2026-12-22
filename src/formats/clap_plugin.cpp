@@ -18,6 +18,7 @@
 #include "engine/session.h"
 #include "formats/edit_queue.h"
 #if defined(__APPLE__)
+#include "platform/file_dialog.h"
 #include "platform/web_screen.h"
 #endif
 
@@ -70,7 +71,10 @@ public:
         plugin.get_extension = [](const clap_plugin_t* p, const char* id) { return self(p).extension(id); };
         plugin.on_main_thread = [](const clap_plugin_t* p) {
             guarded([&] {
-                if (self(p).session) self(p).session->update();
+                if (self(p).session) {
+                    self(p).session->update();
+                    if (self(p).session->takeChange()) self(p).markDirty();
+                }
                 self(p).offerEdits();
                 return true;
             });
@@ -172,7 +176,21 @@ private:
                                            restartIfNeeded();
                                        },
                                        [push](size_t i) { push(Edit::Kind::end, i, 0); }, [this] { markDirty(); },
-                                       [this](ScreenSize wanted) { return requestSize(wanted); }});
+                                       [this](ScreenSize wanted) { return requestSize(wanted); },
+                                       [](FileDialog::Done done) { return openDialog(std::move(done)); }});
+    }
+
+    static std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
+#if defined(__APPLE__)
+        return openFileDialog({"wav", "aif", "aiff", "flac"}, [done = std::move(done)](auto file) {
+            guarded([&] {
+                done(std::move(file));
+                return true;
+            });
+        });
+#else
+        return nullptr;
+#endif
     }
 
     std::optional<ScreenSize> requestSize([[maybe_unused]] ScreenSize wanted) {

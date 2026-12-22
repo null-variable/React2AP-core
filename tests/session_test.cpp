@@ -82,6 +82,8 @@ TEST_CASE("a chosen file sounds and is saved with the project") {
         session.finishLoading();
         CHECK(session.status(0) == ResourceStatus::ready);
         CHECK(level(*engine) == doctest::Approx(0.5));
+        CHECK(session.takeChange());
+        CHECK(!session.takeChange());
         CHECK(session.setUi(R"({"tab":1})"));
         CHECK(!session.setUi("{"));
         engine->parameters().set(0, -20);
@@ -96,6 +98,7 @@ TEST_CASE("a chosen file sounds and is saved with the project") {
     CHECK(session.restore(saved, message));
     session.finishLoading();
     CHECK(session.status(0) == ResourceStatus::ready);
+    CHECK(!session.takeChange());  // Only a choice of the user counts.
     CHECK(session.resource(0).name == "홀.wav");
     CHECK(session.ui().find("tab") != std::string::npos);
     CHECK(level(*engine) == doctest::Approx(0.05));

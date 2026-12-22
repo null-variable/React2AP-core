@@ -1,6 +1,8 @@
 #include "bridge/bridge.h"
 
+#include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -39,6 +41,12 @@ Document screenDocument() {
     return d;
 }
 
+struct TestDialog final : FileDialog {
+    explicit TestDialog(int& newCount) : count(newCount) { ++count; }
+    ~TestDialog() override { --count; }
+    int& count;
+};
+
 // Plays the part of the page and of the host.
 struct Screen {
     std::unique_ptr<Engine> engine = makeEngine(screenDocument());
@@ -47,10 +55,12 @@ struct Screen {
     std::string edits;  // What the host was told.
     ScreenSize asked;                   // For the window.
     std::optional<ScreenSize> granted;  // Empty when the host refuses.
+    int dialogs = 0;            // Open now.
+    FileDialog::Done choose;    // Ends the last dialog.
     std::optional<Bridge> bridge;
 
-    Screen() {
-        bridge.emplace(*engine, session, HostInfo{"Test", {}, "clap", false},
+    explicit Screen(const std::string& format = "clap") {
+        bridge.emplace(*engine, session, HostInfo{"Test", {}, format, false},
                        BridgeCallbacks{[this](const std::string& text) { sent.push_back(text); },
                                        [this](size_t i) { edits += "begin" + std::to_string(i) + " "; },
                                        [this](size_t i, double) { edits += "set" + std::to_string(i) + " "; },
@@ -59,6 +69,10 @@ struct Screen {
                                        [this](ScreenSize wanted) -> std::optional<ScreenSize> {
                                            asked = wanted;
                                            return granted;
+                                       },
+                                       [this](FileDialog::Done done) {
+                                           choose = std::move(done);
+                                           return std::make_unique<TestDialog>(dialogs);
                                        }});
     }
 
@@ -351,6 +365,86 @@ TEST_CASE("calls are answered with their number") {
     screen.say(call(9, "resource.reset", R"("id":"room")"));
     CHECK(parsed(result(9))["status"].getString() == "empty");
     CHECK(screen.takeEdits() == "state ");
+}
+
+TEST_CASE("the user chooses the file of a resource") {
+    namespace fs = std::filesystem;
+    struct File {
+        ~File() { fs::remove(path); }
+        const fs::path path = fs::temp_directory_path() / "react2ap-bridge-test.wav";
+    } file;
+    std::ofstream(file.path) << "only some text";
+
+    Screen screen;
+    screen.connect();
+    const auto ask = [&](int req) { screen.say(call(req, "resource.choose", R"("id":"room")")); };
+    screen.say(call(1, "resource.choose", R"("id":"fixed")"));
+    CHECK(screen.error() == "E_UNKNOWN_RESOURCE 1");
+    screen.say(call(2, "resource.choose", R"("id":"room","path":"/secret")"));
+    CHECK(screen.error() == "E_BAD_ARGS 2");
+    CHECK(screen.dialogs == 0);
+
+    // Only one at a time, and other calls are answered meanwhile.
+    ask(3);
+    CHECK(screen.dialogs == 1);
+    CHECK(screen.sent.empty());
+    ask(4);
+    CHECK(screen.error() == "E_BUSY 4");
+    screen.say(call(5, "param.parse", R"("id":"mode","text":"soft")"));
+    CHECK(screen.only()["req"].getWithDefault<int64_t>(0) == 5);
+    screen.choose({});
+    CHECK(screen.dialogs == 0);
+    auto answer = screen.only();
+    CHECK(answer["req"].getWithDefault<int64_t>(0) == 3);
+    CHECK(answer["value"].isVoid());
+
+    ask(6);
+    screen.choose(file.path.parent_path() / "react2ap-gone.wav");
+    CHECK(screen.error() == "E_IO 6");
+    ask(7);
+    screen.choose(file.path.parent_path());
+    CHECK(screen.error() == "E_IO 7");
+
+    ask(8);
+    screen.choose(file.path);
+    CHECK(screen.sent.at(0).find(file.path.parent_path().string()) == std::string::npos);
+    answer = screen.only();
+    CHECK(answer["req"].getWithDefault<int64_t>(0) == 8);
+    CHECK(textOf(answer["value"]["status"]) == "loading");
+    screen.session.finishLoading();
+    screen.update();
+    answer = screen.only();
+    CHECK(textOf(answer["name"]) == "resource");
+    CHECK(textOf(answer["data"]["status"]) == "failed");
+    CHECK(textOf(answer["data"]["name"]) == "react2ap-bridge-test.wav");
+
+    // The dialog goes with the page that asked for it.
+    ask(9);
+    screen.connect();
+    CHECK(screen.dialogs == 0);
+    ask(10);
+    CHECK(screen.dialogs == 1);
+    screen.bridge.reset();
+    CHECK(screen.dialogs == 0);
+}
+
+TEST_CASE("an auv3 takes only files that fit into its state") {
+    namespace fs = std::filesystem;
+    struct File {
+        ~File() { fs::remove(path); }
+        const fs::path path = fs::temp_directory_path() / "react2ap-bridge-large.wav";
+    } file;
+    std::ofstream(file.path) << "x";
+    fs::resize_file(file.path, maxEmbeddedFile + 1);
+    for (const auto* format : {"auv3", "clap"}) {
+        CAPTURE(format);
+        Screen screen(format);
+        screen.connect();
+        screen.say(call(1, "resource.choose", R"("id":"room")"));
+        screen.choose(file.path);
+        if (std::string(format) == "auv3") CHECK(screen.error() == "E_RESOURCE_TOO_LARGE 1");
+        else CHECK(textOf(screen.only()["value"]["status"]) == "loading");
+    }
 }
 
 TEST_CASE("files are reported without their path") {
