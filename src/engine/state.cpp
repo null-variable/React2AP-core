@@ -36,7 +36,8 @@ uint64_t getNumber(std::span<const std::byte> bytes, size_t position, size_t siz
 
 // ---- Writing
 
-std::string quoted(std::string_view text) { return choc::json::getEscapedQuotedString(text); }
+// Not named quoted: for a std::string, that would find std::quoted.
+std::string jsonString(std::string_view text) { return choc::json::getEscapedQuotedString(text); }
 
 template <typename Number>
 std::string shortest(Number value) {
@@ -47,7 +48,7 @@ std::string shortest(Number value) {
 std::string parameterText(const Parameter& parameter, double value) {
     switch (parameter.type) {
         case ParamType::bool_: return value != 0 ? "true" : "false";
-        case ParamType::choice: return quoted(parameter.options[static_cast<size_t>(value)]);
+        case ParamType::choice: return jsonString(parameter.options[static_cast<size_t>(value)]);
         case ParamType::int_: return shortest(static_cast<int64_t>(value));
         case ParamType::float_: break;
     }
@@ -62,22 +63,22 @@ std::string resourceText(const Resource& resource, const ResourceState& state) {
         case ResourceSource::default_: return text + R"("default"})";
         case ResourceSource::none: return text + R"("none"})";
         case ResourceSource::embedded:
-            return text + R"("embedded","name":)" + quoted(state.name) + R"(,"sha256":")" +
+            return text + R"("embedded","name":)" + jsonString(state.name) + R"(,"sha256":")" +
                    toHex(state.file ? state.file->hash : state.hash) + "\"}";
         case ResourceSource::path: break;
     }
-    return text + R"("path","name":)" + quoted(state.name) + R"(,"path":)" + quoted(state.path) + R"(,"size":)" +
+    return text + R"("path","name":)" + jsonString(state.name) + R"(,"path":)" + jsonString(state.path) + R"(,"size":)" +
            shortest(state.size) + R"(,"sha256":")" + toHex(state.hash) + "\"}";
 }
 
 std::string bodyText(const Graph& graph, const PluginState& state, bool withUi) {
-    auto text = R"({"plugin":{"id":)" + quoted(graph.plugin.id) + R"(,"version":)" + quoted(graph.plugin.version) +
+    auto text = R"({"plugin":{"id":)" + jsonString(graph.plugin.id) + R"(,"version":)" + jsonString(graph.plugin.version) +
                 R"(},"engine":")" REACT2AP_VERSION R"(","parameters":{)";
     for (size_t i = 0; i < graph.parameters.size(); ++i)
-        text += (i ? "," : "") + quoted(graph.parameters[i].id) + ":" + parameterText(graph.parameters[i], state.parameters[i]);
+        text += (i ? "," : "") + jsonString(graph.parameters[i].id) + ":" + parameterText(graph.parameters[i], state.parameters[i]);
     text += R"(},"resources":{)";
     for (size_t i = 0; i < graph.resources.size(); ++i)
-        text += (i ? "," : "") + quoted(graph.resources[i].id) + ":" + resourceText(graph.resources[i], state.resources[i]);
+        text += (i ? "," : "") + jsonString(graph.resources[i].id) + ":" + resourceText(graph.resources[i], state.resources[i]);
     text += "}";
     if (withUi && !state.ui.empty()) text += R"(,"ui":)" + state.ui;
     return text + "}";
