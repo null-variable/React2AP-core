@@ -2,9 +2,11 @@
 // saving and restoring all of it. Everything here runs on the message thread.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -26,10 +28,11 @@ enum class ResourceStatus { empty, loading, ready, missing, failed };
 
 class Session {
 public:
-    // The engine must outlive the session. Default resources are found in `bundleFolder`.
-    Session(Engine& engine, std::filesystem::path bundleFolder);
+    // The engine must outlive the session. Default resources are found in `bundleFolder`. `onLoaded`
+    // runs on a background thread when update() has something to do.
+    Session(Engine& engine, std::filesystem::path bundleFolder, std::function<void()> onLoaded = {});
 
-    // Call regularly. Takes over files that have finished loading. True when a resource changed.
+    // Takes over a file that has finished loading. True when a resource changed.
     bool update();
     // Blocks until all files are loaded, for rendering that starts right after a restore.
     void finishLoading();
@@ -93,6 +96,8 @@ private:
 
     Job job;  // Belongs to the background thread while the task is not done.
     bool running = false;
+    std::atomic<bool> hasLoaded{false};
+    const std::function<void()> notify;
     BackgroundTask task;  // Last, so that it ends before what it uses.
 };
 
