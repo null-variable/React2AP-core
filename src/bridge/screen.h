@@ -21,6 +21,13 @@ struct ScreenFile {
 // anything that is not a file inside `folder`, also when a link in the folder leads out of it.
 std::optional<ScreenFile> readScreenFile(const std::filesystem::path& folder, std::string_view urlPath);
 
+// The origin of an `http` address of this computer, such as "http://127.0.0.1:5173". Empty for any other.
+std::optional<std::string> localOrigin(std::string_view uri);
+
+// The address in dev.json, which `react2ap dev` puts in a bundle to show the screen from its server.
+// Empty without the file, and when the address is not one of this computer.
+std::optional<std::string> readDevServer(const std::filesystem::path& resources);
+
 // Whether the system's browser or mail program may open the address.
 bool isExternalLink(std::string_view uri);
 

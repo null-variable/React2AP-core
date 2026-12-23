@@ -100,3 +100,31 @@ TEST_CASE("the screen takes the sizes its plugin allows") {
             REQUIRE(fitScreen(ui, size) == size);
         }
 }
+
+TEST_CASE("only http addresses of this computer have a local origin") {
+    CHECK(localOrigin("http://127.0.0.1:5173/") == "http://127.0.0.1:5173");
+    CHECK(localOrigin("HTTP://LocalHost:5173?a#b") == "http://localhost:5173");
+    CHECK(localOrigin("http://[::1]:5173/a/b") == "http://[::1]:5173");
+    CHECK(localOrigin("http://localhost:80/") == "http://localhost");
+    CHECK(localOrigin("http://localhost") == "http://localhost");
+    for (const auto* uri : {"", "https://127.0.0.1:5173/", "http://example.com/", "http://127.0.0.1.example.com/",
+                            "http://127.0.0.1@example.com/", "http://127.0.0.1:1@example.com/", "http://localhost:/",
+                            "http://localhost:123456/", "http://localhost\\@example.com/", "react2ap://plugin/"}) {
+        CAPTURE(uri);
+        CHECK(!localOrigin(uri));
+    }
+}
+
+TEST_CASE("a development server is read from dev.json") {
+    const Files files;
+    CHECK(!readDevServer(files.folder));
+    const auto read = [&](const std::string& json) {
+        Files::write(files.folder / "dev.json", json);
+        return readDevServer(files.folder);
+    };
+    CHECK(read(R"({"url":"http://127.0.0.1:5173/"})") == "http://127.0.0.1:5173/");
+    for (const auto* json : {"", "{", "[]", "{}", R"({"url":1})", R"({"url":"http://example.com/"})"}) {
+        CAPTURE(json);
+        CHECK(!read(json));
+    }
+}

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -18,9 +19,10 @@ struct WebScreenCallbacks {
 
 class WebScreen {
 public:
-    // Loads index.html of `folder`. Null when the system has no web view.
-    static std::unique_ptr<WebScreen> create(const std::filesystem::path& folder, ScreenSize size,
-                                             WebScreenCallbacks callbacks);
+    // Loads index.html of `folder`, or the page at `devServer` when there is one, which has to have a
+    // `localOrigin`. Null when the system has no web view.
+    static std::unique_ptr<WebScreen> create(const std::filesystem::path& folder, const std::optional<std::string>& devServer,
+                                             ScreenSize size, WebScreenCallbacks callbacks);
 
     // Either callback may delete the screen.
     virtual ~WebScreen() = default;

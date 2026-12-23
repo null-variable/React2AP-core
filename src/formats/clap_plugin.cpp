@@ -550,7 +550,7 @@ private:
         if (me.windowSize_ == ScreenSize{}) me.windowSize_ = {static_cast<uint32_t>(me.ui().width), static_cast<uint32_t>(me.ui().height)};
         me.windowSize_ = fitScreen(me.ui(), me.windowSize_);
         return guarded([&] {
-            me.web = WebScreen::create(me.bundle.resources / "ui", me.windowSize_,
+            me.web = WebScreen::create(me.bundle.resources / "ui", readDevServer(me.bundle.resources), me.windowSize_,
                                        {[p](std::string_view text) { receiveFromScreen(p, text.data(), text.size()); },
                                         [p](double seconds) { updateScreen(p, seconds); }});
             if (me.web && openScreen(p, me.web.get(), [](void* context, const char* text, size_t size) {

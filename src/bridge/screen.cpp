@@ -8,6 +8,8 @@
 #include <system_error>
 #include <utility>
 
+#include "engine/json.h"
+
 namespace react2ap {
 namespace {
 
@@ -79,6 +81,36 @@ std::optional<ScreenFile> readScreenFile(const fs::path& folder, std::string_vie
     ScreenFile result{{std::istreambuf_iterator<char>(stream), {}}, mimeTypeOf(file)};
     if (stream.bad()) return {};
     return result;
+}
+
+std::optional<std::string> localOrigin(std::string_view uri) {
+    const auto text = toLower(uri);
+    for (const std::string_view host : {"http://127.0.0.1", "http://localhost", "http://[::1]"}) {
+        if (!text.starts_with(host)) continue;
+        const auto rest = std::string_view(text).substr(host.size());
+        const auto end = std::min(rest.find_first_of("/?#"), rest.size());
+        const auto port = rest.substr(0, end);
+        // Browsers leave the standard port out.
+        if (port.empty() || port == ":80") return std::string(host);
+        // Anything but digits could name another host, as in "http://127.0.0.1:1@example.com".
+        if (port.size() < 2 || port.size() > 6 || port.front() != ':' ||
+            port.find_first_not_of("0123456789", 1) != std::string_view::npos)
+            return {};
+        return std::string(host) + std::string(port);
+    }
+    return {};
+}
+
+std::optional<std::string> readDevServer(const fs::path& resources) {
+    std::ifstream file(resources / "dev.json", std::ios::binary);
+    if (!file) return {};
+    const std::string json{std::istreambuf_iterator<char>(file), {}};
+    std::string message;
+    const auto parsed = parseJson(json, message);
+    if (!parsed || !parsed->getView().isObject() || !parsed->getView().hasObjectMember("url")) return {};
+    const auto url = parsed->getView()["url"];
+    if (!url.isString() || !localOrigin(url.getString())) return {};
+    return std::string(url.getString());
 }
 
 bool isExternalLink(std::string_view uri) {

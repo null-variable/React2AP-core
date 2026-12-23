@@ -1,8 +1,13 @@
 // Opens the window of the built plugin with a real page in it. Built without ARC.
 #import <AppKit/AppKit.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
+#include <atomic>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "bridge/screen.h"
@@ -37,6 +42,68 @@ window.__react2ap.receive = async text => {
 };
 say({ t: 'ready', protocol: '1.0', sdk: '1.0.0' });
 )js";
+
+// Answers with the page and its script, one request after the other.
+class Server {
+public:
+    Server() : listener(socket(AF_INET, SOCK_STREAM, 0)) {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof address;
+        REQUIRE(bind(listener, reinterpret_cast<sockaddr*>(&address), size) == 0);
+        REQUIRE(listen(listener, 16) == 0);
+        REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+        port = ntohs(address.sin_port);
+        thread = std::thread([this] { run(); });
+    }
+    ~Server() {
+        // Wakes the thread up with an empty request, after which it ends.
+        const int last = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+        stopping = true;
+        connect(last, reinterpret_cast<sockaddr*>(&address), sizeof address);
+        thread.join();
+        close(last);
+        close(listener);
+    }
+
+    std::string url() const { return "http://127.0.0.1:" + std::to_string(port) + "/"; }
+
+private:
+    void run() {
+        for (;;) {
+            const int client = accept(listener, nullptr, nullptr);
+            if (stopping) {
+                close(client);
+                return;
+            }
+            const timeval patience{1, 0};  // Browsers open connections they may not use.
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+            const int on = 1;
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+            char buffer[4096];
+            const auto count = recv(client, buffer, sizeof buffer, 0);
+            const std::string request(buffer, count > 0 ? static_cast<size_t>(count) : 0);
+            const bool isPage = request.starts_with("GET / "), isScript = request.starts_with("GET /app.js ");
+            const std::string body = isPage ? page : isScript ? script : "";
+            const std::string answer = std::string("HTTP/1.1 ") + (isPage || isScript ? "200 OK" : "404 Not Found") +
+                                       "\r\nContent-Type: " + (isScript ? "text/javascript" : "text/html") +
+                                       "; charset=utf-8\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) +
+                                       "\r\n\r\n" + body;
+            send(client, answer.data(), answer.size(), 0);
+            close(client);
+        }
+    }
+
+    int listener;
+    uint16_t port = 0;
+    std::atomic<bool> stopping{false};
+    std::thread thread;
+};
 
 struct Window {
     explicit Window(Host& newHost) : host(newHost), gui(host.extension<clap_plugin_gui_t>(CLAP_EXT_GUI)) {
@@ -102,6 +169,25 @@ TEST_CASE("a page in the plugin's window reaches the engine") {
         window.gui->destroy(host.plugin);
         CHECK(window.window.contentView.subviews.count == 0);
         CHECK(window.open());
+    }
+}
+
+TEST_CASE("the plugin's window shows the page of a development server") {
+    @autoreleasepool {
+        const Server server;
+        Host host(leveled().json());
+        Window window(host);
+        // Only the server has the page.
+        const auto resources = host.folder / "Contents" / "Resources";
+        fs::remove_all(resources / "ui");
+        std::ofstream(resources / "dev.json", std::ios::binary) << R"({"url":")" << server.url() << R"("})";
+        REQUIRE(window.open());
+
+        // Pages from elsewhere stay out, as the frame shows.
+        const auto saved = window.report();
+        CAPTURE(saved);
+        CHECK(saved.find("done|true|true|false|") != std::string::npos);
+        CHECK(host.value("level") == doctest::Approx(0.5));
     }
 }
 
