@@ -431,11 +431,11 @@
         },
         { "description": "modValue.", "type": "number" },
         {
-          "description": "transport.",
+          "description": "transport. null stands for what the host does not tell.",
           "type": "object",
           "required": ["beats", "seconds"],
           "additionalProperties": false,
-          "properties": { "beats": { "type": "number" }, "seconds": { "type": "number" } }
+          "properties": { "beats": { "type": ["number", "null"] }, "seconds": { "type": ["number", "null"] } }
         }
       ]
     },

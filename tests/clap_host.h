@@ -150,7 +150,7 @@ public:
             float* outputs[] = {out.data() + start, other.data() + start};
             const clap_audio_buffer_t inBuffer{inputs, nullptr, 2, 0, 0};
             clap_audio_buffer_t outBuffer{outputs, nullptr, 2, 0, 0};
-            const clap_process_t data{-1, frames, nullptr, &inBuffer, &outBuffer, 1, 1, &in, &taken};
+            const clap_process_t data{-1, frames, transport, &inBuffer, &outBuffer, 1, 1, &in, &taken};
             status = plugin->process(plugin, &data);
         }
         return out;
@@ -203,6 +203,7 @@ public:
     std::string logged;
     std::function<bool(uint32_t width, uint32_t height)> resize;  // Refuses while empty.
     fs::path folder;  // The plugin's bundle.
+    const clap_event_transport_t* transport = nullptr;  // For every buffer.
 
 private:
     clap_output_events_t outputEvents() {

@@ -72,6 +72,7 @@ struct Screen {
     std::optional<ScreenSize> granted;  // Empty when the host refuses.
     int dialogs = 0;            // Open now.
     FileDialog::Done choose;    // Ends the last dialog.
+    Transport transport;        // Of the host.
     std::optional<Bridge> bridge;
 
     explicit Screen(const std::string& format = "clap") {
@@ -89,7 +90,7 @@ struct Screen {
                                            choose = std::move(done);
                                            return std::make_unique<TestDialog>(dialogs);
                                        },
-                                       [this] { edits += "preset "; }});
+                                       [this] { edits += "preset "; }, [this] { return transport; }});
     }
 
     void connect() {
@@ -572,6 +573,69 @@ TEST_CASE("presets are saved, listed, loaded and deleted") {
         ask("preset.list", "");
         CHECK(result().find("user:Warm") != std::string::npos);
         CHECK(screen.engine->parameters().get(0) == -30);
+    }
+}
+
+TEST_CASE("the screen follows the host's transport") {
+    Screen screen;
+    screen.connect();
+    const auto data = [&](const char* type) {
+        const auto message = screen.only();
+        CHECK(textOf(message["t"]) == type);
+        return choc::json::toString(message["data"]);
+    };
+    const auto json = [](const std::string& text) { return choc::json::toString(parsed(text)); };
+    screen.transport.playing = true;
+    screen.update();
+    CHECK(screen.sent.empty());
+
+    SUBCASE("its state when that changes") {
+        screen.transport = {};
+        screen.say(R"("t":"subscribe","topic":"transport")");
+        screen.update();
+        CHECK(data("event") == json(R"({"playing":null,"recording":null,"bpm":null,"timeSignature":null,"loop":null,"beats":null,"seconds":null})"));
+        screen.transport = {true, false, 120.5, {{3, 4}}, {{0, 16}}, 3.5, 1.75};
+        screen.update();
+        CHECK(data("event") == json(R"({"playing":true,"recording":false,"bpm":120.5,"timeSignature":[3,4],"loop":{"start":0,"end":16},"beats":3.5,"seconds":1.75})"));
+        screen.transport.beats = 4;
+        screen.transport.seconds = 2;
+        screen.say(R"("t":"subscribe","topic":"transport")");
+        screen.update();
+        CHECK(screen.sent.empty());
+        screen.say(R"("t":"ui.visible","visible":false)");
+        screen.transport.loop.reset();
+        screen.update();
+        CHECK(data("event").find(R"("loop": null)") != std::string::npos);
+        screen.say(R"("t":"unsubscribe","topic":"transport")");
+        screen.transport.playing = false;
+        screen.update();
+        CHECK(screen.sent.empty());
+        screen.say(R"("t":"subscribe","topic":"transport")");
+        screen.update();
+        CHECK(screen.sent.size() == 1);
+        screen.sent.clear();
+        screen.connect();
+        screen.transport.playing = true;
+        screen.update();
+        CHECK(screen.sent.empty());
+    }
+    SUBCASE("its position in every frame") {
+        screen.say(R"("t":"subscribe","topic":"transport.position")");
+        screen.transport.beats = 3.5;
+        screen.update();
+        CHECK(data("frame") == json(R"({"transport":{"beats":3.5,"seconds":null}})"));
+        screen.say(R"("t":"frame.ack","seq":1)");
+        screen.transport.seconds = 2;
+        screen.update();
+        CHECK(data("frame") == json(R"({"transport":{"beats":3.5,"seconds":2}})"));
+        screen.say(R"("t":"frame.ack","seq":2)");
+        screen.say(R"("t":"ui.visible","visible":false)");
+        screen.update();
+        CHECK(screen.sent.empty());
+        screen.say(R"("t":"ui.visible","visible":true)");
+        screen.say(R"("t":"unsubscribe","topic":"transport.position")");
+        screen.update();
+        CHECK(screen.sent.empty());
     }
 }
 

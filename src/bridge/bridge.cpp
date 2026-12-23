@@ -19,6 +19,7 @@ namespace {
 
 constexpr int maxUnansweredFrames = 2;
 constexpr std::string_view streamTopic = "stream:";
+constexpr std::string_view transportTopic = "transport", positionTopic = "transport.position";
 
 constexpr const char* typeNames[] = {"float", "int", "bool", "choice"};
 constexpr const char* scaleNames[] = {"linear", "log", "skew"};
@@ -62,6 +63,30 @@ std::string perChannel(const std::array<float, 2>& values, int channels) {
     std::string list;
     for (size_t c = 0; c < static_cast<size_t>(channels); ++c) append(list, jsonNumber(values[c]));
     return "[" + list + "]";
+}
+
+std::string boolOrNull(std::optional<bool> value) { return !value ? "null" : *value ? "true" : "false"; }
+std::string numberOrNull(std::optional<double> value) { return value ? jsonNumber(*value) : "null"; }
+
+std::string positionJson(const Transport& transport) {
+    return R"("beats":)" + numberOrNull(transport.beats) + R"(,"seconds":)" + numberOrNull(transport.seconds);
+}
+
+std::string transportJson(const Transport& transport) {
+    const auto& signature = transport.timeSignature;
+    const auto& loop = transport.loop;
+    return R"({"playing":)" + boolOrNull(transport.playing) + R"(,"recording":)" + boolOrNull(transport.recording) +
+           R"(,"bpm":)" + numberOrNull(transport.tempo) + R"(,"timeSignature":)" +
+           (signature ? "[" + std::to_string((*signature)[0]) + "," + std::to_string((*signature)[1]) + "]" : "null") +
+           R"(,"loop":)" +
+           (loop ? R"({"start":)" + jsonNumber((*loop)[0]) + R"(,"end":)" + jsonNumber((*loop)[1]) + "}" : "null") + "," +
+           positionJson(transport) + "}";
+}
+
+// The position changes all the time, so it does not count.
+bool isSameState(const Transport& a, const Transport& b) {
+    return a.playing == b.playing && a.recording == b.recording && a.tempo == b.tempo &&
+           a.timeSignature == b.timeSignature && a.loop == b.loop;
 }
 
 std::string presetJson(const Preset& preset) {
@@ -374,6 +399,14 @@ std::string Bridge::call(const CallMessage& content) {
 
 void Bridge::handle(const SubscribeMessage& content) {
     const std::string_view topic = content.topic;
+    if (topic == transportTopic) {
+        wantsTransport = true;
+        return;
+    }
+    if (topic == positionTopic) {
+        wantsPosition = true;
+        return;
+    }
     const auto id = topic.starts_with(streamTopic) ? topic.substr(streamTopic.size()) : std::string_view();
     const auto& known = engine.graph().streams;
     if (std::none_of(known.begin(), known.end(), [&](const Stream& stream) { return stream.id == id; }))
@@ -383,6 +416,11 @@ void Bridge::handle(const SubscribeMessage& content) {
 
 void Bridge::handle(const UnsubscribeMessage& content) {
     const std::string_view topic = content.topic;
+    if (topic == transportTopic) {
+        wantsTransport = false;
+        sentTransport.reset();
+    }
+    if (topic == positionTopic) wantsPosition = false;
     if (!topic.starts_with(streamTopic)) return;
     const auto found = streams.find(topic.substr(streamTopic.size()));
     if (found == streams.end()) return;
@@ -393,6 +431,8 @@ void Bridge::handle(const UnsubscribeMessage& content) {
 void Bridge::clearSubscriptions() {
     for (const auto& id : streams) engine.setSubscribed(id, false);
     streams.clear();
+    wantsTransport = wantsPosition = false;
+    sentTransport.reset();
 }
 
 void Bridge::handle(const FrameAckMessage& content) {
@@ -415,6 +455,7 @@ void Bridge::update(double seconds) {
     if (!connected) return;
     sendParameters();
     sendResources();
+    sendTransport();
     sinceFrame += seconds;
     sendFrame();
 }
@@ -530,12 +571,21 @@ void Bridge::sendResources() {
     }
 }
 
+void Bridge::sendTransport() {
+    if (!wantsTransport) return;
+    const auto now = callbacks.transport();
+    if (sentTransport && isSameState(*sentTransport, now)) return;
+    sentTransport = now;
+    sendEvent("transport", transportJson(now));
+}
+
 void Bridge::sendFrame() {
-    if (!visible || streams.empty() || lastFrame - lastAnswered >= maxUnansweredFrames) return;
+    if (!visible || (streams.empty() && !wantsPosition) || lastFrame - lastAnswered >= maxUnansweredFrames) return;
     std::string data;
     engine.readStreams(std::exchange(sinceFrame, 0), [&](const Stream& stream, const StreamData& content) {
         append(data, jsonString(stream.id) + ":" + std::visit(StreamWriter(), content));
     });
+    if (wantsPosition) append(data, jsonString(transportTopic) + ":{" + positionJson(callbacks.transport()) + "}");
     if (data.empty()) return;
     callbacks.send(message("frame", R"("seq":)" + std::to_string(++lastFrame) + R"(,"data":{)" + data + "}"));
 }

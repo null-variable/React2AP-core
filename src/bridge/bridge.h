@@ -2,6 +2,7 @@
 // Everything here runs on the message thread.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -33,6 +34,15 @@ struct AudioInfo {
     int latency = 0;  // In samples, as reported to the host.
 };
 
+// What the host plays. Empty where the host does not tell.
+struct Transport {
+    std::optional<bool> playing, recording;
+    std::optional<double> tempo;  // In BPM.
+    std::optional<std::array<int, 2>> timeSignature;
+    std::optional<std::array<double, 2>> loop;  // Start and end in quarter notes. Also empty when looping is off.
+    std::optional<double> beats, seconds;       // The song position, in quarter notes and in seconds.
+};
+
 // A dialog in which the user chooses a file. Deleting it closes it.
 class FileDialog {
 public:
@@ -54,6 +64,7 @@ struct BridgeCallbacks {
     // Null when there is no dialog to show.
     std::function<std::unique_ptr<FileDialog>(FileDialog::Done)> chooseFile;
     std::function<void()> presetLoaded;  // All parameters and resources may have changed.
+    std::function<Transport()> transport;  // As of the last audio buffer.
 };
 
 class Bridge {
@@ -123,6 +134,7 @@ private:
     void sendHello();
     void sendParameters();
     void sendResources();
+    void sendTransport();
     void sendFrame();
     void sendEvent(std::string_view name, const std::string& data);
     void sendError(const MessageError& error);
@@ -142,6 +154,8 @@ private:
     std::vector<ParameterStatus> parameters;
     std::vector<std::string> sentResources;
     std::set<std::string, std::less<>> streams;  // Subscribed.
+    bool wantsTransport = false, wantsPosition = false;
+    std::optional<Transport> sentTransport;  // Empty until the first one after a subscription.
     int64_t lastFrame = 0, lastAnswered = 0;
     double sinceFrame = 0;  // Seconds.
     std::unique_ptr<FileDialog> dialog;  // While it is open.

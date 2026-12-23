@@ -239,6 +239,8 @@ TEST_CASE("streams") {
     CHECK(codes(d.json()) == "E_SCHEMA");
     d.streams = R"({"id":"s","node":"missing","kind":"meter"})";
     CHECK(codes(d.json()) == "E_PARAM_REF");
+    d.streams = R"({"id":"transport","node":"spectrum","kind":"spectrum","size":2048})";
+    CHECK(codes(d.json()) == "E_SCHEMA");
 }
 
 TEST_CASE("migrations") {

@@ -208,6 +208,41 @@ TEST_CASE("the clap host's changes reach the screen") {
     CHECK(screen.lastHas("state.restoreFailed"));
 }
 
+TEST_CASE("the clap host's transport reaches the screen") {
+    Host host(leveled().json());
+    host.activate();
+    TestScreen screen(host);
+    screen.say(R"({"v":1,"t":"subscribe","topic":"transport"})");
+    const auto update = [&] {
+        host.run(1, 512, 512);
+        screen.messages.clear();
+        screen.calls->update(host.plugin, 1.0 / 60);
+    };
+    update();
+    CHECK(screen.lastHas(R"("playing":null,"recording":null,"bpm":null)"));
+
+    clap_event_transport_t transport{};
+    transport.header = {sizeof transport, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0};
+    transport.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE |
+                      CLAP_TRANSPORT_HAS_TIME_SIGNATURE | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+    transport.tempo = 90;
+    transport.tsig_num = 6;
+    transport.tsig_denom = 8;
+    transport.loop_start_beats = 4 * CLAP_BEATTIME_FACTOR;
+    transport.loop_end_beats = 8 * CLAP_BEATTIME_FACTOR;
+    transport.song_pos_beats = 3 * CLAP_BEATTIME_FACTOR / 2;
+    transport.song_pos_seconds = CLAP_SECTIME_FACTOR;
+    host.transport = &transport;
+    update();
+    CHECK(screen.lastHas(R"("name":"transport","data":{"playing":true,"recording":false,"bpm":90,"timeSignature":[6,8],)"
+                         R"("loop":{"start":4,"end":8},"beats":1.5,"seconds":1})"));
+
+    transport.flags = CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+    transport.loop_end_beats = transport.loop_start_beats;
+    update();
+    CHECK(screen.lastHas(R"({"playing":false,"recording":false,"bpm":null,"timeSignature":null,"loop":null,"beats":null,"seconds":null})"));
+}
+
 TEST_CASE("closing the screen ends its edits") {
     Host host(leveled().json());
     const auto level = hashHostId("level");

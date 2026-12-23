@@ -18,6 +18,7 @@
 #include "engine/parameter_text.h"
 #include "engine/session.h"
 #include "formats/edit_queue.h"
+#include "platform/handoff.h"
 #if defined(__APPLE__)
 #include "platform/file_dialog.h"
 #include "platform/web_screen.h"
@@ -184,7 +185,8 @@ private:
                                        [this] {
                                            stateReplaced();
                                            markDirty();
-                                       }});
+                                       },
+                                       [this] { return transport.read(); }});
     }
 
     static std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
@@ -287,7 +289,7 @@ private:
         }
         connect(data);
         if (data.transport) readTransport(*data.transport);
-        else tempo = 120, beat.reset();
+        else tempo = 120, beat.reset(), transportNow = {};
 
         // Runs up to an event only when the tempo changes there or there are too many events at once.
         const int frames = static_cast<int>(data.frames_count);
@@ -311,6 +313,7 @@ private:
             }
         }
         const bool idle = run(start, frames);
+        transport.write(transportNow);
 
         sendEdits(data.out_events);
         restartIfNeeded();
@@ -342,11 +345,23 @@ private:
         }
     }
 
-    void readTransport(const clap_event_transport_t& transport) {
-        tempo = transport.flags & CLAP_TRANSPORT_HAS_TEMPO && transport.tempo > 0 ? transport.tempo : 120;
-        beat.reset();
-        if (transport.flags & CLAP_TRANSPORT_IS_PLAYING && transport.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE)
-            beat = static_cast<double>(transport.song_pos_beats) / static_cast<double>(CLAP_BEATTIME_FACTOR);
+    void readTransport(const clap_event_transport_t& event) {
+        const auto has = [&](uint32_t flag) { return (event.flags & flag) != 0; };
+        const auto toBeats = [](clap_beattime time) { return static_cast<double>(time) / static_cast<double>(CLAP_BEATTIME_FACTOR); };
+        auto& now = transportNow = {};
+        now.playing = has(CLAP_TRANSPORT_IS_PLAYING);
+        now.recording = has(CLAP_TRANSPORT_IS_RECORDING);
+        if (has(CLAP_TRANSPORT_HAS_TEMPO) && std::isfinite(event.tempo) && event.tempo > 0) now.tempo = event.tempo;
+        if (has(CLAP_TRANSPORT_HAS_TIME_SIGNATURE) && event.tsig_num > 0 && event.tsig_denom > 0)
+            now.timeSignature = {event.tsig_num, event.tsig_denom};
+        // Some wrappers report a loop without knowing where it is.
+        if (has(CLAP_TRANSPORT_IS_LOOP_ACTIVE) && event.loop_end_beats > event.loop_start_beats)
+            now.loop = {toBeats(event.loop_start_beats), toBeats(event.loop_end_beats)};
+        if (has(CLAP_TRANSPORT_HAS_BEATS_TIMELINE)) now.beats = toBeats(event.song_pos_beats);
+        if (has(CLAP_TRANSPORT_HAS_SECONDS_TIMELINE))
+            now.seconds = static_cast<double>(event.song_pos_seconds) / static_cast<double>(CLAP_SECTIME_FACTOR);
+        tempo = now.tempo.value_or(120);
+        beat = *now.playing ? now.beats : std::nullopt;
     }
 
     // The parameter's index and its value in its own unit.
@@ -700,7 +715,10 @@ private:
     std::vector<ParameterEvent> events;
     double tempo = 120;
     std::optional<double> beat;
+    Transport transportNow;
     int64_t reportedTail = 0;
+
+    Latest<Transport> transport;  // From the audio thread to the screen.
 
     EditQueue edits;
     void* screen = nullptr;

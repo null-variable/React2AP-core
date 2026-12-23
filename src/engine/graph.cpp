@@ -769,6 +769,8 @@ private:
             if (!checkFields(item, at, {"id", "node", "kind"}, {"size"})) return;
             Stream s;
             s.id = readIdentifier(item["id"], at + ".id");
+            // Frames carry the song position under this name, next to the streams.
+            if (s.id == "transport") fail("E_SCHEMA", at + ".id", "Reserved stream id");
             s.node = readIdentifier(item["node"], at + ".node");
             s.kind = readEnum<StreamKind>(item["kind"], at + ".kind",
                                           {{"spectrum", StreamKind::spectrum},

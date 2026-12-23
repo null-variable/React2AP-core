@@ -35,6 +35,30 @@ private:
     std::atomic<bool> full{false};
 };
 
+// Holds the newest value only. The reader can look at it again until there is a newer one.
+template <typename T>
+class Latest {
+public:
+    // Writer.
+    void write(const T& value) {
+        slots[writing] = value;
+        writing = between.exchange(writing | isNew, std::memory_order_acq_rel) & ~isNew;
+    }
+
+    // Reader. Stays valid until the next call.
+    const T& read() {
+        if (between.load(std::memory_order_relaxed) & isNew)
+            reading = between.exchange(reading, std::memory_order_acq_rel) & ~isNew;
+        return slots[reading];
+    }
+
+private:
+    static constexpr unsigned isNew = 4;
+    T slots[3]{};
+    unsigned writing = 0, reading = 1;
+    std::atomic<unsigned> between{2};
+};
+
 // Keeps the newest values and overwrites the oldest. Positions count all values ever written.
 template <typename T>
 class Ring {

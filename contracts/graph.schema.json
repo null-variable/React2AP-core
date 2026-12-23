@@ -467,7 +467,11 @@
       "required": ["id", "node", "kind"],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
+        "id": {
+          "description": "transport is taken: frames carry the song position under it.",
+          "$ref": "#/$defs/id",
+          "not": { "const": "transport" }
+        },
         "node": { "$ref": "#/$defs/id" },
         "kind": { "enum": ["spectrum", "meter", "waveform", "correlation", "modValue"] },
         "size": { "$ref": "#/$defs/positiveInt32", "description": "FFT size. Spectrum streams only." }
