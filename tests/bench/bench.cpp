@@ -108,6 +108,7 @@ int main() {
         {"stereo", "stereo", "", 0.05},
         {"delaySamples", "delaySamples", R"("samples":{"const":100})", 0.05},
         {"filter", "filter", "", 0.1},
+        {"filter, ladder", "filter", R"("model":{"const":"ladder"},"slope":{"const":"24"},"q":{"const":10},"drive":{"const":12})", 0.2},
         {"allpass", "allpass", "", 0.1},
         {"dcBlock", "dcBlock", "", 0.1},
         {"eq, 8 bands, minimum", "eq", eqBands(), 0.5},

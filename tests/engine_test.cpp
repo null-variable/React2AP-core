@@ -362,6 +362,98 @@ TEST_CASE("changing the filter type fades without a click") {
     CHECK(largest < 0.01f);
 }
 
+std::string ladder(const std::string& settings) { return R"("model":{"const":"ladder"},)" + settings; }
+
+TEST_CASE("a quiet ladder has the response of the analog one") {
+    for (const double q : {0.1, 0.707, 5.0})
+        for (const int slope : {12, 24})
+            for (const double hz : {100.0, 500.0, 1000.0, 2000.0, 6000.0}) {
+                CAPTURE(q);
+                CAPTURE(slope);
+                CAPTURE(hz);
+                const auto d = chain("filter", ladder(R"("q":{"const":)" + std::to_string(q) + R"(},"slope":{"const":")" +
+                                                      std::to_string(slope) + "\"}"));
+                const double measured = amplitudeAt(render(d, sine(48000, hz / 48000, 0.001))[0], hz / 48000) / 0.001;
+                const double feedback = 4.2 * std::log(q / 0.1) / std::log(180.0);
+                const std::complex<double> stage(
+                    1, std::tan(std::numbers::pi * hz / 48000) / std::tan(std::numbers::pi * 1000 / 48000));
+                const auto wanted = (slope == 12 ? stage * stage : 1.0) / (std::pow(stage, 4) + feedback);
+                CHECK(measured == doctest::Approx(std::abs(wanted)).epsilon(0.005));
+            }
+}
+
+TEST_CASE("the ladder oscillates in tune") {
+    for (const double sampleRate : {44100.0, 48000.0, 96000.0})
+        for (const int hz : {50, 440, 2000, 5000}) {
+            CAPTURE(sampleRate);
+            CAPTURE(hz);
+            const auto engine = makeEngine(chain(
+                "filter", ladder(R"("q":{"const":18},"slope":{"const":"24"},"frequency":{"const":)" + std::to_string(hz) + "}")));
+            engine->activate(sampleRate, 512);
+            CHECK(engine->tailSamples() == infiniteTail);
+            // A short noise starts it, and it goes on by itself.
+            const auto second = static_cast<int>(sampleRate);
+            run(*engine, noise(second), 512);
+            run(*engine, constant(second * 2, 0, 0), 512);
+            const auto out = run(*engine, constant(second, 0, 0), 512)[0];
+            double first = -1, last = -1;
+            int cycles = -1;
+            for (size_t i = 1; i < out.size(); ++i) {
+                if (!(out[i - 1] < 0 && out[i] >= 0)) continue;
+                last = static_cast<double>(i) - static_cast<double>(out[i] / (out[i] - out[i - 1]));
+                if (++cycles == 0) first = last;
+            }
+            REQUIRE(cycles > 0);
+            const double measured = cycles * sampleRate / (last - first);
+            CHECK(std::fabs(1200 * std::log2(measured / hz)) < 5);
+            const float peak = *std::max_element(out.begin(), out.end());
+            CHECK(peak > 0.05f);
+            CHECK(peak < 1);
+        }
+}
+
+TEST_CASE("the drive of the ladder saturates") {
+    const auto level = [](double amplitude, const std::string& drive) {
+        const auto d = chain("filter", ladder(R"("q":{"const":0.1},"frequency":{"const":10000},"drive":{"const":)" + drive + "}"));
+        return amplitudeAt(render(d, sine(48000, 100.0 / 48000, amplitude))[0], 100.0 / 48000);
+    };
+    CHECK(level(0.001, "20") == doctest::Approx(0.01).epsilon(0.005));
+    // As loud as a square wave.
+    CHECK(level(1, "36") == doctest::Approx(4 / std::numbers::pi).epsilon(0.01));
+}
+
+TEST_CASE("only the low-pass has a ladder") {
+    const auto input = noise(4800);
+    const std::string highpass = R"("type":{"const":"highpass"},"drive":{"const":20})";
+    CHECK(largestDifference(render(chain("filter", ladder(highpass)), input), render(chain("filter", highpass), input)) == 0);
+    CHECK(largestDifference(render(chain("filter", ladder(R"("q":{"const":1})")), input),
+                            render(chain("filter", R"("q":{"const":1})"), input)) > 0.01f);
+}
+
+TEST_CASE("changing the model or slope of the ladder fades without a click") {
+    const auto d = chain("filter", R"("model":{"param":"model"},"slope":{"param":"slope"},"q":{"const":0.1},"frequency":{"const":5000})",
+                         choiceParam("model", R"("svf","ladder")", "svf") + "," + choiceParam("slope", R"("12","24")", "12"));
+    const auto output = render(d, constant(12000, 0.5f, 0.5f), 100, {{3000, "model", 1}, {6000, "slope", 1}, {9000, "model", 0}});
+    CHECK(output[0][2900] == doctest::Approx(0.5).epsilon(0.001));
+    CHECK(output[0][5900] == doctest::Approx(std::tanh(0.5)).epsilon(0.001));
+    CHECK(output[0][8900] == doctest::Approx(std::tanh(0.5)).epsilon(0.001));
+    CHECK(output[0][11900] == doctest::Approx(0.5).epsilon(0.001));
+    CHECK(largestStep(Channel(output[0].begin() + 2500, output[0].end())) < 0.01f);
+}
+
+TEST_CASE("the buffer size has no influence on a moving ladder") {
+    const auto d = chain("filter", ladder(R"("frequency":{"param":"f"},"drive":{"param":"d"},"slope":{"param":"s"},"q":{"const":12})"),
+                         floatParam("f", "Hz", "20", "20000") + "," + floatParam("d", "dB", "0", "36") + "," +
+                             choiceParam("s", R"("12","24")", "12"));
+    const std::vector<Event> events{{100, "f", 300}, {1500, "d", 30}, {3001, "s", 1}, {5000, "f", 15000}, {7003, "d", 0}};
+    const auto input = noise(9600);
+    const auto expected = render(d, input, 512, events);
+    for (const int size : {1, 37, 4096}) {
+        CAPTURE(size);
+        CHECK(largestDifference(render(d, input, size, events), expected) <= 1e-5f);
+    }
+}
+
 TEST_CASE("allpass keeps the level and turns the phase") {
     for (const double hz : {100.0, 1000.0, 9000.0})
         for (const char* order : {"1", "2"}) {
@@ -378,6 +470,8 @@ TEST_CASE("filter tails are long enough") {
     const std::pair<const char*, const char*> cases[] = {
         {"filter", R"("frequency":{"const":60},"q":{"const":18})"},
         {"filter", R"("frequency":{"const":60},"slope":{"const":"48"},"q":{"const":18})"},
+        {"filter", R"("model":{"const":"ladder"},"frequency":{"const":60},"slope":{"const":"24"},"q":{"const":0.1})"},
+        {"filter", R"("model":{"const":"ladder"},"frequency":{"const":60},"q":{"const":12},"drive":{"const":36})"},
         {"filter", R"("type":{"const":"peak"},"frequency":{"const":60},"gain":{"const":30},"q":{"const":18})"},
         {"filter", R"("type":{"const":"lowshelf"},"frequency":{"const":60},"gain":{"const":30},"q":{"const":18})"},
         {"allpass", R"("frequency":{"const":60},"q":{"const":18},"stages":{"const":12})"},
