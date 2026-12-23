@@ -148,6 +148,10 @@ struct Graph {
     const Subgraph* findSubgraph(std::string_view id) const;
 };
 
+// The newest graph format this engine reads. It reads all earlier ones with the same major version too.
+inline constexpr int graphMajor = 1;
+inline constexpr int graphMinor = 0;
+
 struct ParseResult {
     std::optional<Graph> graph;  // Set only when errors is empty.
     std::vector<GraphError> errors;

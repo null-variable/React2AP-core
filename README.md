@@ -21,7 +21,7 @@ sanitizer) and `release`.
 
 | Target | Use |
 | --- | --- |
-| `update-contracts` | Writes `contracts/blocks.json` again after a change to the block specs |
+| `update-contracts` | Writes `contracts/blocks.json` and `contracts/versions.json` again after a change to the block specs or a version |
 | `update-golden` | Writes the reference sounds in `tests/golden/` again. Only for sounds that are meant to change |
 | `react2ap_bench` | Measures each block against its performance budget. Use the `release` preset |
 

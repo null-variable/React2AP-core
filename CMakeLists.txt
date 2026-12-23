@@ -92,7 +92,8 @@ target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
 
 # The messages between the plugin's screen and the engine.
 add_library(react2ap_bridge STATIC
-  src/bridge/bridge.cpp src/bridge/message.cpp src/bridge/presets.cpp src/bridge/screen.cpp)
+  src/bridge/bridge.cpp src/bridge/message.cpp src/bridge/presets.cpp src/bridge/screen.cpp
+  src/bridge/versions.cpp)
 target_compile_definitions(react2ap_bridge PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_bridge PUBLIC react2ap_engine react2ap_choc)
 
@@ -196,12 +197,12 @@ target_link_libraries(react2ap_rendering PUBLIC react2ap_bridge react2ap_engine 
 add_executable(react2ap_runner apps/runner/main.cpp)
 target_link_libraries(react2ap_runner PRIVATE react2ap_rendering)
 
-# contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
-# changing them; the tests fail while the committed file is out of date.
-add_executable(react2ap_write_catalog tools/write_catalog.cpp)
-target_link_libraries(react2ap_write_catalog PRIVATE react2ap_engine)
+# contracts/blocks.json and contracts/versions.json are generated from the C++ code. Run the
+# update-contracts target after changing it; the tests fail while a committed file is out of date.
+add_executable(react2ap_write_contracts tools/write_contracts.cpp)
+target_link_libraries(react2ap_write_contracts PRIVATE react2ap_bridge react2ap_engine)
 add_custom_target(update-contracts
-  COMMAND react2ap_write_catalog ${PROJECT_SOURCE_DIR}/contracts/blocks.json
+  COMMAND react2ap_write_contracts ${PROJECT_SOURCE_DIR}/contracts
   VERBATIM
 )
 

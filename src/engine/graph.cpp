@@ -21,8 +21,6 @@ using choc::value::ValueView;
 
 constexpr size_t maxFileBytes = 4 * 1024 * 1024;
 constexpr size_t maxParameters = 2048;
-constexpr int supportedMajor = 1;
-constexpr int supportedMinor = 0;
 
 bool matches(const std::string& text, const std::regex& pattern) {
     return text.size() <= 256 && std::regex_match(text, pattern);
@@ -186,7 +184,8 @@ private:
     void readRoot(const ValueView& root) {
         if (!root.isObject()) return fail("E_SCHEMA", "", "Expected an object");
         if (!root.hasObjectMember("irVersion") || !isReadableVersion(root["irVersion"]))
-            return fail("E_VERSION", "irVersion", "This engine reads graph format 1.0");
+            return fail("E_VERSION", "irVersion", "This engine reads graph format " + std::to_string(graphMajor) + "." +
+                                                      std::to_string(graphMinor));
         if (!checkFields(root, "", {"irVersion", "plugin", "buses", "parameters", "graph"},
                          {"subgraphs", "streams", "migrations"}))
             return;
@@ -215,7 +214,7 @@ private:
         if (!v.isString()) return false;
         const std::string text(v.getString());
         return text.size() <= 9 && std::regex_match(text, match, pattern) &&
-               std::stoi(match[1]) == supportedMajor && std::stoi(match[2]) <= supportedMinor;
+               std::stoi(match[1]) == graphMajor && std::stoi(match[2]) <= graphMinor;
     }
 
     void readPlugin(const ValueView& v, const std::string& path) {
