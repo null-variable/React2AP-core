@@ -31,14 +31,15 @@ add_executable(react2ap_tests
   impulse_test.cpp
   parameter_text_test.cpp
   partitioned_convolver_test.cpp
+  runner_test.cpp
   screen_test.cpp
   session_test.cpp
   state_test.cpp
   vst3_test.cpp
 )
-target_link_libraries(react2ap_tests PRIVATE react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest
+target_link_libraries(react2ap_tests PRIVATE react2ap_rendering react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest
   react2ap_vst3_hosting ${CMAKE_DL_LIBS})
-add_dependencies(react2ap_tests react2ap_clap react2ap_vst3)
+add_dependencies(react2ap_tests react2ap_clap react2ap_runner react2ap_vst3)
 if(APPLE)
   target_sources(react2ap_tests PRIVATE auv2_test.mm test_view.mm web_screen_test.mm)
   target_link_libraries(react2ap_tests PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework CoreFoundation")
@@ -55,11 +56,12 @@ if(APPLE)
   add_dependencies(react2ap_tests react2ap_auv3_module)
   target_compile_definitions(react2ap_tests PRIVATE REACT2AP_AUV3_BINARY="$<TARGET_FILE:react2ap_auv3_module>")
 endif()
-target_include_directories(react2ap_tests PRIVATE .)
+target_include_directories(react2ap_tests PRIVATE . ${PROJECT_SOURCE_DIR})
 target_compile_definitions(react2ap_tests PRIVATE
   REACT2AP_CONTRACTS_DIR="${PROJECT_SOURCE_DIR}/contracts"
   REACT2AP_CLAP_BINARY="$<TARGET_FILE:react2ap_clap>"
   REACT2AP_VST3_BINARY="$<TARGET_FILE:react2ap_vst3>"
+  REACT2AP_RUNNER_BINARY="$<TARGET_FILE:react2ap_runner>"
   REACT2AP_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 add_test(NAME react2ap_tests COMMAND react2ap_tests)
 

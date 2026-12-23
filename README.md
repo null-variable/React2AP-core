@@ -3,7 +3,8 @@
 The C++ audio engine of React2AP (React to Audio Plugin), an SDK for building audio plugins with
 TypeScript and React. The engine runs the audio graph that a plugin describes in `graph.json`.
 
-> Early development. The engine and its first blocks exist; plugin formats and the WebView do not yet.
+> Early development. The engine, its first blocks and the CLAP, VST3, AUv2 and AUv3 plugins exist.
+> The screen in a web view works on macOS only so far.
 
 ## Development
 
@@ -23,6 +24,31 @@ sanitizer) and `release`.
 | `update-contracts` | Writes `contracts/blocks.json` again after a change to the block specs |
 | `update-golden` | Writes the reference sounds in `tests/golden/` again. Only for sounds that are meant to change |
 | `react2ap_bench` | Measures each block against its performance budget. Use the `release` preset |
+
+## Rendering without a DAW
+
+`react2ap_runner job.json` runs a plugin's `graph.json` with the same engine as the plugins, writes the
+sound as a 32-bit float WAV file, and prints its latency and levels as JSON.
+
+```json
+{
+  "graph": "graph.json",
+  "output": "out.wav",
+  "input": { "signal": "sine", "frequency": 1000, "seconds": 2, "level": -12 },
+  "sampleRate": 48000,
+  "blockSize": 512,
+  "parameters": { "frequency": 800 },
+  "automation": { "output": [[0, -12], [2, 0]] },
+  "midi": [[0, 144, 60, 100]],
+  "resources": { "room": "room.wav" }
+}
+```
+
+Only `graph`, `output` and `input` are required. The input is a WAV, AIFF or FLAC file, or a signal:
+`sine`, `noise`, `impulse` or `silence`. Paths are relative to the job file, and default resources are
+looked for next to `graph.json` unless `bundle` names another folder. The output is not moved by the latency.
+
+Exit codes: 0 done, 1 the graph or the job cannot be used, 2 wrong usage, 3 internal error.
 
 ## License
 

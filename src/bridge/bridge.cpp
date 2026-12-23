@@ -120,22 +120,9 @@ struct StreamWriter {
 
 // In the parameter's unit, before it is limited to the range.
 double toParameterValue(const Parameter& spec, const MessageValue& value) {
-    switch (spec.type) {
-        case ParamType::float_:
-        case ParamType::int_:
-            if (const auto* number = std::get_if<double>(&value)) return *number;
-            break;
-        case ParamType::bool_:
-            if (const auto* on = std::get_if<bool>(&value)) return *on ? 1 : 0;
-            break;
-        case ParamType::choice:
-            if (const auto* option = std::get_if<std::string>(&value)) {
-                const auto found = std::find(spec.options.begin(), spec.options.end(), *option);
-                if (found != spec.options.end()) return static_cast<double>(found - spec.options.begin());
-            }
-            break;
-    }
-    fail("E_UNKNOWN_PARAM", "The value does not fit parameter '" + spec.id + "'");
+    const auto found = valueFromJson(spec, value);
+    if (!found) fail("E_UNKNOWN_PARAM", "The value does not fit parameter '" + spec.id + "'");
+    return *found;
 }
 
 // The arguments of a call.

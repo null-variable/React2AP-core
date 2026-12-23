@@ -190,6 +190,12 @@ if(APPLE)
     codesign -s - -f $<TARGET_BUNDLE_DIR:react2ap_auv3_app>)
 endif()
 
+# Renders a graph without a window or an audio device, for `react2ap test`.
+add_library(react2ap_rendering STATIC apps/runner/job.cpp apps/runner/render.cpp)
+target_link_libraries(react2ap_rendering PUBLIC react2ap_bridge react2ap_engine react2ap_choc PRIVATE react2ap_dr_libs)
+add_executable(react2ap_runner apps/runner/main.cpp)
+target_link_libraries(react2ap_runner PRIVATE react2ap_rendering)
+
 # contracts/blocks.json is generated from the C++ block specs. Run the update-contracts target after
 # changing them; the tests fail while the committed file is out of date.
 add_executable(react2ap_write_catalog tools/write_catalog.cpp)

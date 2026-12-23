@@ -21,9 +21,9 @@ constexpr double fadeSeconds = 0.05;
 // `read(frames, out)` returns how many interleaved frames it got, 0 at the end. The length in a file's
 // header may be wrong, so it is not used.
 template <typename Read>
-std::shared_ptr<const Impulse> collect(unsigned channels, unsigned sampleRate, std::string& message, Read&& read) {
+std::shared_ptr<const Impulse> collect(unsigned channels, unsigned sampleRate, double maxSeconds, std::string& message, Read&& read) {
     if (channels < 1 || channels > 2) {
-        message = "Impulse responses must be mono or stereo, not " + std::to_string(channels) + " channels";
+        message = "The file must be mono or stereo, not " + std::to_string(channels) + " channels";
         return nullptr;
     }
     if (sampleRate < 8000 || sampleRate > 768000) {
@@ -33,7 +33,7 @@ std::shared_ptr<const Impulse> collect(unsigned channels, unsigned sampleRate, s
     auto out = std::make_shared<Impulse>();
     out->sampleRate = sampleRate;
     out->channels.resize(channels);
-    const auto limit = static_cast<size_t>(maxImpulseSeconds * sampleRate);
+    const auto limit = static_cast<size_t>(maxSeconds * sampleRate);
     constexpr size_t blockFrames = 4096;
     std::vector<float> block(blockFrames * channels);
     while (const auto frames = static_cast<size_t>(read(blockFrames, block.data()))) {
@@ -57,31 +57,29 @@ std::shared_ptr<const Impulse> collect(unsigned channels, unsigned sampleRate, s
     return out;
 }
 
+}  // namespace
+
 std::vector<float> resample(const std::vector<float>& input, double from, double to, size_t length) {
     constexpr int blockFrames = 4096;
     constexpr double transitionPercent = 2, attenuation = 140;
     r8b::CDSPResampler resampler(from, to, blockFrames, transitionPercent, attenuation);
     std::vector<float> out(length);
     resampler.oneshot(input.data(), static_cast<int>(input.size()), out.data(), static_cast<int>(length));
-    // Keeps the frequency response, which adds up more or fewer taps now.
-    const auto gain = static_cast<float>(from / to);
-    for (auto& sample : out) sample *= gain;
     return out;
 }
 
-}  // namespace
-
-std::shared_ptr<const Impulse> decodeImpulse(std::span<const std::byte> file, std::string& message) {
+std::shared_ptr<const Impulse> decodeImpulse(std::span<const std::byte> file, std::string& message,
+                                             double maxSeconds) {
     drwav wav;
     if (drwav_init_memory(&wav, file.data(), file.size(), nullptr)) {
-        auto out = collect(wav.channels, wav.sampleRate, message, [&](size_t frames, float* to) {
+        auto out = collect(wav.channels, wav.sampleRate, maxSeconds, message, [&](size_t frames, float* to) {
             return drwav_read_pcm_frames_f32(&wav, frames, to);
         });
         drwav_uninit(&wav);
         return out;
     }
     if (auto* flac = drflac_open_memory(file.data(), file.size(), nullptr)) {
-        auto out = collect(flac->channels, flac->sampleRate, message, [&](size_t frames, float* to) {
+        auto out = collect(flac->channels, flac->sampleRate, maxSeconds, message, [&](size_t frames, float* to) {
             return drflac_read_pcm_frames_f32(flac, frames, to);
         });
         drflac_close(flac);
@@ -108,7 +106,13 @@ std::vector<std::vector<float>> shapeImpulse(const Impulse& impulse, const Impul
     std::vector<std::vector<float>> out;
     double energy = 0;
     for (const auto& channel : impulse.channels) {
-        auto taps = sourceRate == sampleRate ? channel : resample(channel, sourceRate, sampleRate, whole);
+        auto taps = channel;
+        if (sourceRate != sampleRate) {
+            taps = resample(channel, sourceRate, sampleRate, whole);
+            // Keeps the frequency response, which adds up more or fewer taps now.
+            const auto gain = static_cast<float>(sourceRate / sampleRate);
+            for (auto& tap : taps) tap *= gain;
+        }
         taps.resize(whole);
         taps.erase(taps.begin(), taps.begin() + static_cast<std::ptrdiff_t>(first));
         taps.resize(length);

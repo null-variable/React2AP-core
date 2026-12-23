@@ -165,7 +165,7 @@ TEST_CASE("impulse files that cannot be used give a reason") {
     text.text("this is not a sound file at all, only some text");
     CHECK(reason(text) == "Not a WAV, AIFF or FLAC file");
     CHECK(reason({}) == "Not a WAV, AIFF or FLAC file");
-    CHECK(reason(wav({1, 2, 3, 4}, 4, 48000)) == "Impulse responses must be mono or stereo, not 4 channels");
+    CHECK(reason(wav({1, 2, 3, 4}, 4, 48000)) == "The file must be mono or stereo, not 4 channels");
     CHECK(reason(wav({}, 1, 48000)) == "The file contains no sound");
     CHECK(reason(wav({1, std::numeric_limits<float>::quiet_NaN()}, 1, 48000)) == "The file contains samples that are not numbers");
     CHECK(reason(wav({1}, 1, 100)) == "Unsupported sample rate: 100");

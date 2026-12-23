@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "engine/graph.h"
 
@@ -20,5 +21,7 @@ std::optional<double> textToValue(const Parameter& parameter, std::string_view t
 
 // As the state file and the screen write it: a number, true or false, or the name of the option.
 std::string valueToJson(const Parameter& parameter, double value);
+// The other way, not limited to the range yet. Empty when the value does not fit the type.
+std::optional<double> valueFromJson(const Parameter& parameter, const std::variant<bool, double, std::string>& value);
 
 }  // namespace react2ap

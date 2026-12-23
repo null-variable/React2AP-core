@@ -59,5 +59,7 @@ std::variant<Message, MessageError> parseMessage(std::string_view text);
 
 // Empty for anything but a boolean, a finite number or a string.
 std::optional<MessageValue> toMessageValue(const choc::value::ValueView& value);
+// From [seconds, status, data 1, data 2]. Empty, with the reason in `problem`, for anything else.
+std::optional<TimedMidi> toTimedMidi(const choc::value::ValueView& value, std::string& problem);
 
 }  // namespace react2ap

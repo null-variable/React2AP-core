@@ -77,19 +77,10 @@ private:
 };
 
 TimedMidi readMidi(const ValueView& value) {
-    if (!value.isArray() || value.size() != 4) malformed("A MIDI event has to be [seconds, status, data 1, data 2]");
-    const auto time = value[0];
-    const double seconds = time.isInt() || time.isFloat() ? time.getWithDefault<double>(0) : -1;
-    if (!std::isfinite(seconds) || seconds < 0) malformed("The time of a MIDI event has to be 0 or more seconds");
-    TimedMidi event{seconds, {}};
-    for (uint32_t i = 0; i < 3; ++i) {
-        const int64_t least = i == 0 ? 128 : 0;
-        const auto byte = toInteger(value[i + 1]);
-        if (!byte || *byte < least || *byte > least + 127)
-            malformed("The status of a MIDI event has to be 128 to 255, its data 0 to 127");
-        event.bytes[i] = static_cast<uint8_t>(*byte);
-    }
-    return event;
+    std::string problem;
+    const auto event = toTimedMidi(value, problem);
+    if (!event) malformed(std::move(problem));
+    return *event;
 }
 
 Message readMessage(const ValueView& root) {
@@ -185,6 +176,26 @@ std::optional<MessageValue> toMessageValue(const ValueView& value) {
     const double number = value.getWithDefault<double>(0);
     if (!std::isfinite(number)) return {};
     return number;
+}
+
+std::optional<TimedMidi> toTimedMidi(const ValueView& value, std::string& problem) {
+    const auto refuse = [&](const char* reason) {
+        problem = reason;
+        return std::nullopt;
+    };
+    if (!value.isArray() || value.size() != 4) return refuse("A MIDI event has to be [seconds, status, data 1, data 2]");
+    const auto time = value[0];
+    const double seconds = time.isInt() || time.isFloat() ? time.getWithDefault<double>(0) : -1;
+    if (!std::isfinite(seconds) || seconds < 0) return refuse("The time of a MIDI event has to be 0 or more seconds");
+    TimedMidi event{seconds, {}};
+    for (uint32_t i = 0; i < 3; ++i) {
+        const int64_t least = i == 0 ? 128 : 0;
+        const auto byte = toInteger(value[i + 1]);
+        if (!byte || *byte < least || *byte > least + 127)
+            return refuse("The status of a MIDI event has to be 128 to 255, its data 0 to 127");
+        event.bytes[i] = static_cast<uint8_t>(*byte);
+    }
+    return event;
 }
 
 std::variant<Message, MessageError> parseMessage(std::string_view text) {

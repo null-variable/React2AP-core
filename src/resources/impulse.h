@@ -21,9 +21,13 @@ struct Impulse {
     bool shortened = false;  // The file was longer than maxImpulseSeconds.
 };
 
-// Reads a WAV, AIFF or FLAC file. Null, with the reason in `message`, when that fails. Slow, so call
-// it on a background thread.
-std::shared_ptr<const Impulse> decodeImpulse(std::span<const std::byte> file, std::string& message);
+// Reads a WAV, AIFF or FLAC file, up to `maxSeconds` of it. Null, with the reason in `message`, when
+// that fails. Slow, so call it on a background thread.
+std::shared_ptr<const Impulse> decodeImpulse(std::span<const std::byte> file, std::string& message,
+                                             double maxSeconds = maxImpulseSeconds);
+
+// Changes the sample rate of a sound. Both rates are whole numbers of Hz. Slow, like decodeImpulse.
+std::vector<float> resample(const std::vector<float>& input, double from, double to, size_t length);
 
 struct ImpulseShape {
     double start = 0;      // In percent of the whole.

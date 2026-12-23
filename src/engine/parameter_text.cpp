@@ -112,4 +112,23 @@ std::string valueToJson(const Parameter& parameter, double value) {
     return jsonNumber(static_cast<float>(value));
 }
 
+std::optional<double> valueFromJson(const Parameter& parameter, const std::variant<bool, double, std::string>& value) {
+    switch (parameter.type) {
+        case ParamType::float_:
+        case ParamType::int_:
+            if (const auto* number = std::get_if<double>(&value)) return *number;
+            break;
+        case ParamType::bool_:
+            if (const auto* on = std::get_if<bool>(&value)) return *on ? 1 : 0;
+            break;
+        case ParamType::choice:
+            if (const auto* option = std::get_if<std::string>(&value)) {
+                const auto found = std::find(parameter.options.begin(), parameter.options.end(), *option);
+                if (found != parameter.options.end()) return static_cast<double>(found - parameter.options.begin());
+            }
+            break;
+    }
+    return {};
+}
+
 }  // namespace react2ap
