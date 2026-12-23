@@ -1,6 +1,7 @@
 // Renders a graph offline, as described by a job file. The engine side of `react2ap test`.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -40,12 +41,15 @@ struct RenderJob {
     std::map<std::string, std::vector<AutomationPoint>> automation;
     std::vector<TimedMidi> midi;  // Timed from the start of the input.
     std::map<std::string, std::filesystem::path> resources;
+    std::optional<std::filesystem::path> state;      // Loaded first. Parameters and resources above change it.
+    std::optional<std::filesystem::path> saveState;  // Gets the state that the rendering starts with.
 };
 
 struct Rendering {
     std::vector<std::vector<float>> channels;  // The main output, as long as the input. Not moved by the latency.
     int sampleRate = 48000;
     int latency = 0;  // In samples.
+    std::optional<int64_t> tail;  // In samples, with the settings at the end. Empty when it may never end.
     // -200 stands for silence.
     double peakDb = -200, rmsDb = -200, lufs = -200;
 };

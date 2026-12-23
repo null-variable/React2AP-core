@@ -142,6 +142,22 @@ std::vector<TimedValue> applyParameters(Engine& engine, const RenderJob& job, in
     return changes;
 }
 
+void loadState(Session& session, const std::filesystem::path& file) {
+    const auto bytes = readBytes(file);
+    if (!bytes) refuse("E_IO", "state", "Cannot read " + toUtf8(file));
+    std::string message;
+    if (!session.restore(*bytes, message)) refuse("E_BAD_JOB", "state", message);
+}
+
+void saveState(Session& session, const std::filesystem::path& file) {
+    const auto bytes = session.save();
+    if (!bytes) refuse("E_TOO_LARGE", "saveState", "The state is too long to save");
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+    out.close();
+    if (!out) refuse("E_IO", "saveState", "Cannot write " + toUtf8(file));
+}
+
 void loadResources(Session& session, const Graph& graph, const RenderJob& job) {
     for (const auto& [id, file] : job.resources) {
         const auto path = "resources." + id;
@@ -254,6 +270,7 @@ Rendering run(Engine& engine, const RenderJob& job, const Channels& input, const
         engine.process(data);
         start = end;
     }
+    if (const auto tail = engine.tailSamples(); tail != infiniteTail) out.tail = tail;
     engine.deactivate();
     measureLevels(out);
     return out;
@@ -274,8 +291,10 @@ Rendering renderGraph(Graph graph, const RenderJob& job, std::vector<GraphError>
     const auto input = signal ? makeSignal(*signal, job.sampleRate, channelCount)
                               : readInput(std::get<std::filesystem::path>(job.input), job.sampleRate, channelCount);
     Session session(*engine, job.bundle);
+    if (job.state) loadState(session, *job.state);
     loadResources(session, engine->graph(), job);
     const auto changes = applyParameters(*engine, job, static_cast<int64_t>(input[0].size()));
+    if (job.saveState) saveState(session, *job.saveState);
     return run(*engine, job, input, changes);
 }
 

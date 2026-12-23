@@ -2,6 +2,7 @@
 // Exit codes, the same as the CLI's: 0 done, 1 the graph or job cannot be used, 2 wrong usage, 3 internal error.
 #include <exception>
 #include <iostream>
+#include <string>
 
 #include "engine/json.h"
 #include "platform/files.h"
@@ -29,6 +30,7 @@ int run(const std::filesystem::path& file) {
     if (!writeWav(job->output, *result)) return report({{"E_IO", "output", "Cannot write " + toUtf8(job->output)}}, 1);
     std::cout << R"({"sampleRate":)" << result->sampleRate << R"(,"channels":)" << result->channels.size()
               << R"(,"frames":)" << result->channels[0].size() << R"(,"latency":)" << result->latency
+              << R"(,"tail":)" << (result->tail ? std::to_string(*result->tail) : "null")
               << R"(,"peakDb":)" << jsonNumber(result->peakDb) << R"(,"rmsDb":)" << jsonNumber(result->rmsDb)
               << R"(,"lufs":)" << jsonNumber(result->lufs) << "}\n";
     return 0;

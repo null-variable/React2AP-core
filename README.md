@@ -28,7 +28,8 @@ sanitizer) and `release`.
 ## Rendering without a DAW
 
 `react2ap_runner job.json` runs a plugin's `graph.json` with the same engine as the plugins, writes the
-sound as a 32-bit float WAV file, and prints its latency and levels as JSON.
+sound as a 32-bit float WAV file, and prints its latency, tail and levels as JSON. The tail is `null` when
+the sound may never end.
 
 ```json
 {
@@ -47,6 +48,9 @@ sound as a 32-bit float WAV file, and prints its latency and levels as JSON.
 Only `graph`, `output` and `input` are required. The input is a WAV, AIFF or FLAC file, or a signal:
 `sine`, `noise`, `impulse` or `silence`. Paths are relative to the job file, and default resources are
 looked for next to `graph.json` unless `bundle` names another folder. The output is not moved by the latency.
+
+`saveState` names a file that gets the plugin's state as the rendering starts. `state` names such a file to
+load, also from an earlier version of the plugin, before `resources` and `parameters` are set.
 
 Exit codes: 0 done, 1 the graph or the job cannot be used, 2 wrong usage, 3 internal error.
 

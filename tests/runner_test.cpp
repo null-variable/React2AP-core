@@ -142,6 +142,43 @@ TEST_CASE("the runner passes MIDI on") {
     CHECK(JobFolder().problem(notes(1)) == "E_BAD_JOB midi");
 }
 
+TEST_CASE("the runner saves and loads states") {
+    const JobFolder folder;
+    const auto saved = folder.rendered(sineInput + R"(,"parameters":{"level":-20},"saveState":"state")");
+    CHECK(saved.peakDb == doctest::Approx(-20).epsilon(0.001));
+    CHECK(folder.rendered(sineInput + R"(,"state":"state")").channels == saved.channels);
+    // The job's own parameters come after the state.
+    CHECK(folder.rendered(sineInput + R"(,"state":"state","parameters":{"level":-6})").peakDb ==
+          doctest::Approx(-6).epsilon(0.001));
+
+    CHECK(folder.problem(sineInput + R"(,"state":"gone")") == "E_IO state");
+    CHECK(folder.problem(sineInput + R"(,"state":"graph.json")") == "E_BAD_JOB state");
+    CHECK(folder.problem(sineInput + R"(,"saveState":"gone/state")") == "E_IO saveState");
+}
+
+TEST_CASE("the runner loads states of earlier versions") {
+    auto d = leveled();
+    const auto earlier = replaceAll(replaceAll(d.json(), R"("level")", R"("volume")"), R"("version":"1.0.0")", R"("version":"0.9.0")");
+    const JobFolder folder(earlier);
+    const auto saved = folder.rendered(sineInput + R"(,"parameters":{"volume":-20},"saveState":"state")");
+    d.migrations = R"({"before":"1.0.0","rename":{"volume":"level"}})";
+    folder.write("graph.json", d.json());
+    CHECK(folder.rendered(sineInput + R"(,"state":"state")").channels == saved.channels);
+}
+
+TEST_CASE("the runner reports the tail") {
+    const JobFolder late(chain("delaySamples", R"("samples":{"const":100})").json());
+    CHECK(late.rendered(sineInput).tail == 100);
+    const JobFolder endless(chain("reverb", R"("freeze":{"const":true})").json());
+    CHECK(!endless.rendered(sineInput).tail);
+}
+
+TEST_CASE("the runner bypasses the plugin") {
+    const JobFolder folder;
+    const auto input = folder.rendered(sineInput);
+    CHECK(folder.rendered(sineInput + R"(,"parameters":{"level":-20,"bypass":true})").channels == input.channels);
+}
+
 TEST_CASE("the runner says what is wrong with a job") {
     const JobFolder folder;
     CHECK(folder.problem("5") == "E_BAD_JOB input");
@@ -172,7 +209,7 @@ TEST_CASE("the runner program reports with JSON and exit codes") {
         return std::string(std::istreambuf_iterator<char>(in), {});
     };
     CHECK(start("\"" + folder.job(sineInput).string() + "\"") == 0);
-    CHECK(said().starts_with(R"({"sampleRate":48000,"channels":2,"frames":48000,"latency":0,"peakDb":)"));
+    CHECK(said().starts_with(R"({"sampleRate":48000,"channels":2,"frames":48000,"latency":0,"tail":0,"peakDb":)"));
     CHECK(fs::file_size(folder.path / "out.wav") > 48000 * 2 * 4);
     CHECK(start("\"" + folder.job("5").string() + "\"") == 1);
     CHECK(said().starts_with(R"({"errors":[{"code":"E_BAD_JOB","path":"input")"));

@@ -84,7 +84,8 @@ void forEachMember(const ValueView& root, const char* name, Use&& use) {
 
 RenderJob readJob(const ValueView& root, const std::filesystem::path& folder) {
     requireObject(root, "");
-    allow(root, "", {"graph", "bundle", "output", "input", "sampleRate", "blockSize", "parameters", "automation", "midi", "resources"});
+    allow(root, "", {"graph", "bundle", "output", "input", "sampleRate", "blockSize", "parameters", "automation", "midi",
+                     "resources", "state", "saveState"});
     for (const char* name : {"graph", "output", "input"})
         if (!root.hasObjectMember(name)) refuse(name, "Missing");
     const auto path = [&](const ValueView& value, const std::string& where) { return folder / fromUtf8(text(value, where)); };
@@ -93,6 +94,8 @@ RenderJob readJob(const ValueView& root, const std::filesystem::path& folder) {
     job.graph = path(root["graph"], "graph");
     job.bundle = root.hasObjectMember("bundle") ? path(root["bundle"], "bundle") : job.graph.parent_path();
     job.output = path(root["output"], "output");
+    if (root.hasObjectMember("state")) job.state = path(root["state"], "state");
+    if (root.hasObjectMember("saveState")) job.saveState = path(root["saveState"], "saveState");
     if (root["input"].isString()) job.input = path(root["input"], "input");
     else job.input = readSignal(root["input"]);
     if (root.hasObjectMember("sampleRate")) job.sampleRate = integer(root["sampleRate"], "sampleRate", 8000, 768000);
