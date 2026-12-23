@@ -35,6 +35,7 @@ struct Setting {
     double maximum = 0;  // The largest value it can take, for sizing buffers.
     std::vector<double> table;  // Only for table settings, which are constant.
     const ImpulseSlot* impulse = nullptr;  // Only for resource settings. Outlives the block.
+    double quarterNotes = 0;  // Above 0 while the value follows the tempo and nothing modulates it.
 
     double value() const { return points[0]; }
     double segmentStart(int segment) const { return points[moving ? static_cast<size_t>(segment) : 0]; }
@@ -131,6 +132,14 @@ struct ProcessArgs {
     const OutputView& output() const { return outputs[0]; }
 };
 
+// A grid point at which a modulation source gives its value.
+struct ModPoint {
+    int index = 0;        // Among the points of the settings.
+    int64_t steps = 0;    // Grid points since the last value. 0 at the start, above 1 after a pause.
+    double interval = 0;  // Seconds between grid points.
+    std::optional<double> beat = std::nullopt;  // The song position. Empty while the host is stopped.
+};
+
 class Block {
 public:
     virtual ~Block() = default;
@@ -156,6 +165,10 @@ public:
     virtual bool passesInput() const { return false; }
     // Takes the place of process while the engine skips the block, because of silence or a bypass.
     virtual void sleep(bool /*bypassed*/) {}
+    // Only for modulation sources: the value at a grid point. Called once for each point, in order.
+    virtual double modValue(const ModPoint& /*point*/) { return 0; }
+    // Whether a source only changes when one of its settings does.
+    virtual bool holdsStill() const { return false; }
     // The analysis data for the screen, if there is any. Lives as long as the block.
     virtual StreamSource* stream() { return nullptr; }
 };

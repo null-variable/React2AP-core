@@ -38,7 +38,8 @@ TEST_CASE("every block spec is consistent") {
             }
             if (s.kind == SettingKind::choice)
                 CHECK(std::count(s.options.begin(), s.options.end(), std::get<std::string>(*s.defaultValue)) == 1);
-            if (s.accepts & acceptsBeats) CHECK(s.unit == "ms");
+            if (s.accepts & acceptsBeats) CHECK((s.unit == "ms" || s.unit == "Hz"));
+            if (s.accepts & acceptsMod) CHECK(s.kind == SettingKind::float_);
             if (s.changesLatency) CHECK((s.accepts & acceptsMod) == 0);
             if (s.minCount > 0) CHECK_FALSE(block.countSetting.empty());
         }

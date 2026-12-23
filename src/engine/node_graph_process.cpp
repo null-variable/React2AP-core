@@ -29,6 +29,17 @@ void NodeGraph::clear() {
     }
 }
 
+void NodeGraph::restartSources() {
+    for (auto& n : nodes) {
+        if (n.source) {
+            n.block->reset();
+            n.source->count = 0;
+            n.source->next = 0;
+        }
+        if (n.subgraph) n.subgraph->restartSources();
+    }
+}
+
 AudioView NodeGraph::process(const AudioView& input, int start, int frames) {
     if (fresh) clear();
 
@@ -69,8 +80,8 @@ bool NodeGraph::hasMovingWholeNumbers() const {
     return std::any_of(nodes.begin(), nodes.end(), [&](const RuntimeNode& n) {
         if (n.subgraph && n.subgraph->hasMovingWholeNumbers()) return true;
         return std::any_of(n.bindings.begin(), n.bindings.end(), [&](const Binding& binding) {
-            return binding.quarterNotes == 0 && binding.spec->kind != SettingKind::float_ &&
-                   timeline.store.isMoving(binding.parameter);
+            return binding.parameter && binding.spec->kind != SettingKind::float_ &&
+                   timeline.store.isMoving(*binding.parameter);
         });
     });
 }
@@ -78,7 +89,7 @@ bool NodeGraph::hasMovingWholeNumbers() const {
 void NodeGraph::findNeededNodes(bool anyNeeded) {
     for (auto& n : nodes) {
         const bool wasNeeded = n.needed;
-        n.needed = n.alwaysNeeded && anyNeeded;
+        n.needed = n.alwaysNeeded && anyNeeded && !n.source;
         if (!wasNeeded) n.running = false;
         // A sleeping block has nothing to fade.
         if (n.block && !n.running && n.block->isSwitching()) n.block->reset();

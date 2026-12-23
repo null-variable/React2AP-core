@@ -114,6 +114,7 @@ struct StreamWriter {
     std::string operator()(const CorrelationData& data) const {
         return R"({"value":)" + jsonNumber(data.value) + R"(,"points":)" + packed(data.points) + "}";
     }
+    std::string operator()(const ModData& data) const { return jsonNumber(data.value); }
 };
 
 [[noreturn]] void fail(const char* code, std::string text) { throw MessageError{code, std::move(text), {}}; }

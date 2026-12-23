@@ -56,6 +56,7 @@ struct PortSpec {
 enum class LatencyKind { none, fixed, settings };
 enum class TailKind { none, fixed, settings, infinite };
 enum class ChannelRule { same, stereo, none };
+enum class ModSource { none, unipolar, bipolar };  // The range of a source: 0 to 1, or -1 to 1.
 
 struct BlockSpec {
     std::string name;
@@ -65,6 +66,7 @@ struct BlockSpec {
     LatencyKind latency = LatencyKind::none;
     TailKind tail = TailKind::none;
     ChannelRule channels = ChannelRule::same;
+    ModSource modSource = ModSource::none;
     std::string countSetting;  // The constant int that sets how many numbered ports or settings exist.
 
     const SettingSpec* findSetting(std::string_view settingName) const;
@@ -76,6 +78,10 @@ const BlockSpec* findBlock(std::string_view name);
 
 // The contents of contracts/blocks.json. Deterministic: same catalog, same bytes.
 std::string catalogToJson();
+
+// Where a value lies in the setting's range, from 0 to 1 on its scale. Modulation adds up there.
+double toShare(const SettingSpec& setting, double value);
+double fromShare(const SettingSpec& setting, double share);
 
 // The default of a numbered frequency, which depends on how many bands the block has.
 double defaultFrequency(const BlockSpec& block, const SettingSpec& setting, int count);

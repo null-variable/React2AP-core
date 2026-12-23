@@ -40,8 +40,13 @@ struct CorrelationData {
     std::vector<float> points;  // x and y in turn. Mono is a vertical line, left leans to the left.
 };
 
+// The latest value of a modulation source: 0 to 1, or -1 to 1.
+struct ModData {
+    float value = 0;
+};
+
 using StreamData =
-    std::variant<SpectrumData, MeterData, ReductionData, LoudnessData, WaveformData, CorrelationData>;
+    std::variant<SpectrumData, MeterData, ReductionData, LoudnessData, WaveformData, CorrelationData, ModData>;
 
 class StreamSource {
 public:

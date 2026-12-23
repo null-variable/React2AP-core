@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "blocks/registry.h"
+#include "engine/graph_check.h"
 
 namespace react2ap {
 namespace {
@@ -42,7 +43,26 @@ Node boundary(const char* id, const char* type) {
     return node;
 }
 
+// Calls visit(id) for every source that the node or a node inside it refers to.
+template <typename Visit>
+void forEachSourceId(RuntimeNode& n, const Visit& visit) {
+    for (const auto& binding : n.bindings)
+        for (const auto& modulation : binding.modulations) visit(modulation.id);
+    if (n.subgraph)
+        for (auto& inner : n.subgraph->all()) forEachSourceId(inner, visit);
+}
+
 }  // namespace
+
+double SourceValues::at(int position, int scopeFactor) const {
+    const int ratio = scopeFactor / factor;
+    const int step = controlInterval * ratio;
+    const int distance = position - start * ratio;
+    const auto index = static_cast<size_t>(distance / step);
+    const int rest = distance % step;
+    if (rest == 0) return points[index];
+    return points[index] + (points[index + 1] - points[index]) * rest / step;
+}
 
 double Binding::convert(double value) const {
     if (!options.empty()) return options[static_cast<size_t>(value)];
@@ -53,7 +73,8 @@ double Binding::convert(double value) const {
 
 double Binding::atTempo(double tempo) const {
     const double seconds = quarterNotes * 60 / std::max(tempo, slowestTempo);
-    return std::clamp(spec->unit == "ms" ? seconds * 1000 : seconds, spec->min, spec->max);
+    const double value = spec->unit == "Hz" ? 1 / seconds : spec->unit == "ms" ? seconds * 1000 : seconds;
+    return std::clamp(value, spec->min, spec->max);
 }
 
 RuntimeNode::RuntimeNode(const Node& n, const BlockSpec& s) : node(&n), spec(&s), settings(s) {}
@@ -68,6 +89,7 @@ NodeGraph::NodeGraph(const Graph& wholeGraph, const Timeline& sharedTimeline)
     for (const auto& node : graph.nodes) buildNode(node);
     connect(graph.edges);
     sortNodes();
+    linkSources({});
 }
 
 NodeGraph::NodeGraph(const Graph& wholeGraph, const Subgraph& subgraph, const Timeline& sharedTimeline)
@@ -111,6 +133,10 @@ void NodeGraph::buildNode(const Node& node) {
         for (const auto& inner : n.subgraph->nodes) n.alwaysNeeded |= inner.alwaysNeeded && !inner.isOutput();
     }
     n.block = createBlock(node.type, n.settings);
+    if (spec.modSource != ModSource::none) {
+        n.source = std::make_unique<SourceValues>();
+        n.source->used = n.alwaysNeeded;
+    }
 }
 
 void NodeGraph::buildBus(RuntimeNode& n) {
@@ -140,22 +166,29 @@ void NodeGraph::buildSetting(RuntimeNode& n, const SettingSpec& spec) {
     } else if (const auto* constant = std::get_if<ConstValue>(&found->second)) {
         setConstant(setting, spec, *constant);
     } else if (const auto* beats = std::get_if<BeatsRef>(&found->second)) {
-        Binding binding{.setting = &setting, .spec = &spec, .quarterNotes = beats->quarterNotes};
-        setting.maximum = binding.atTempo(slowestTempo);
+        Binding binding{.setting = &setting, .spec = &spec};
+        setting.maximum = bindBeats(binding, *beats);
+        setting.quarterNotes = beats->quarterNotes;
         n.bindings.push_back(std::move(binding));
         return;
     } else if (const auto* ref = std::get_if<ParamRef>(&found->second)) {
-        Binding binding{.setting = &setting, .spec = &spec, .parameter = parameterIndex(graph, ref->id)};
-        const auto& parameter = graph.parameters[binding.parameter];
-        if (parameter.unit == "s" && spec.unit == "ms") binding.factor = 1000;
-        if (parameter.unit == "ms" && spec.unit == "s") binding.factor = 0.001;
-        if (spec.kind == SettingKind::choice)
-            for (const auto& option : parameter.options)
-                binding.options.push_back(settingNumber(spec, ConstValue{option}));
-        else if (parameter.type == ParamType::choice)
-            setting.maximum = binding.convert(static_cast<double>(parameter.options.size()) - 1);
-        else
-            setting.maximum = binding.convert(parameter.max);
+        Binding binding{.setting = &setting, .spec = &spec};
+        setting.maximum = bindParameter(binding, *ref);
+        n.bindings.push_back(std::move(binding));
+        return;
+    } else if (const auto* mod = std::get_if<ModRef>(&found->second)) {
+        Binding binding{.setting = &setting, .spec = &spec};
+        double largest = 0;
+        if (const auto* base = std::get_if<ParamRef>(&mod->base)) largest = bindParameter(binding, *base);
+        else if (const auto* length = std::get_if<BeatsRef>(&mod->base)) largest = bindBeats(binding, *length);
+        else largest = binding.constant = settingNumber(spec, std::get<ConstValue>(mod->base));
+        for (const auto& source : mod->sources) {
+            Modulation modulation{.id = source.node};
+            if (const auto* amount = std::get_if<double>(&source.amount)) modulation.amount = *amount;
+            else modulation.amountParameter = parameterIndex(graph, std::get<ParamRef>(source.amount).id);
+            binding.modulations.push_back(modulation);
+        }
+        setting.maximum = fromShare(spec, toShare(spec, largest) + largestAmount(graph, *mod));
         n.bindings.push_back(std::move(binding));
         return;
     } else if (const auto* resource = std::get_if<ResourceRef>(&found->second)) {
@@ -163,6 +196,27 @@ void NodeGraph::buildSetting(RuntimeNode& n, const SettingSpec& spec) {
         return;
     }
     setting.maximum = setting.points[0];
+}
+
+// Both return the largest value the binding can give.
+double NodeGraph::bindParameter(Binding& binding, const ParamRef& ref) const {
+    const auto& spec = *binding.spec;
+    binding.parameter = parameterIndex(graph, ref.id);
+    const auto& parameter = graph.parameters[*binding.parameter];
+    if (parameter.unit == "s" && spec.unit == "ms") binding.factor = 1000;
+    if (parameter.unit == "ms" && spec.unit == "s") binding.factor = 0.001;
+    if (spec.kind == SettingKind::choice) {
+        for (const auto& option : parameter.options)
+            binding.options.push_back(settingNumber(spec, ConstValue{option}));
+        return 0;  // Options have no order.
+    }
+    return binding.convert(parameter.type == ParamType::choice ? static_cast<double>(parameter.options.size()) - 1
+                                                              : parameter.max);
+}
+
+double NodeGraph::bindBeats(Binding& binding, const BeatsRef& beats) const {
+    binding.quarterNotes = beats.quarterNotes;
+    return binding.spec->unit == "Hz" ? binding.spec->max : binding.atTempo(slowestTempo);
 }
 
 void NodeGraph::connect(const std::vector<Edge>& edges) {
@@ -189,8 +243,16 @@ void NodeGraph::connect(const std::vector<Edge>& edges) {
         if (n.isMidiBus) n.midi.reserve(maxMidiEvents * std::max<size_t>(n.midiSources.size(), 1));
 }
 
-// Puts every node after its sources, otherwise keeping the order of the file.
+// Puts every node after its sources, those of modulation included, otherwise keeping the order of the file.
 void NodeGraph::sortNodes() {
+    std::unordered_map<std::string_view, size_t> byId;
+    for (size_t i = 0; i < nodes.size(); ++i)
+        if (nodes[i].source) byId.emplace(nodes[i].node->id, i);
+    std::vector<std::vector<size_t>> modSources(nodes.size());
+    for (size_t i = 0; i < nodes.size(); ++i)
+        forEachSourceId(nodes[i], [&](std::string_view id) {
+            if (const auto found = byId.find(id); found != byId.end()) modSources[i].push_back(found->second);
+        });
     std::vector<size_t> order;
     std::vector<size_t> newIndex(nodes.size(), nodes.size());
     while (order.size() < nodes.size()) {
@@ -201,7 +263,8 @@ void NodeGraph::sortNodes() {
             const bool ready = std::all_of(inputs.begin(), inputs.end(), [&](const InputPort& port) {
                 return std::all_of(port.sources.begin(), port.sources.end(),
                                    [&](const Source& s) { return isPlaced(s.node); });
-            }) && std::all_of(nodes[i].midiSources.begin(), nodes[i].midiSources.end(), isPlaced);
+            }) && std::all_of(nodes[i].midiSources.begin(), nodes[i].midiSources.end(), isPlaced) &&
+                               std::all_of(modSources[i].begin(), modSources[i].end(), isPlaced);
             if (!ready) continue;
             newIndex[i] = order.size();
             order.push_back(i);
@@ -216,6 +279,21 @@ void NodeGraph::sortNodes() {
         for (auto& source : n.midiSources) source = newIndex[source];
     }
     nodes = std::move(sorted);
+}
+
+// `reach` holds the sources of the scopes around this one. Node ids are unique across scopes.
+void NodeGraph::linkSources(Reach reach) {
+    for (auto& n : nodes)
+        if (n.source) reach[n.node->id] = n.source.get();
+    for (auto& n : nodes) {
+        for (auto& binding : n.bindings)
+            for (auto& modulation : binding.modulations) {
+                auto* source = reach.at(modulation.id);
+                source->used = true;
+                modulation.source = source;
+            }
+        if (n.subgraph) n.subgraph->linkSources(reach);
+    }
 }
 
 // ---- Activation
@@ -262,6 +340,18 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
     n.needed = n.running = false;
     n.quietInput = n.quietOutput = 0;
     n.outputLatency = n.inputLatency;
+    if (n.source) {
+        for (auto& binding : n.bindings) {
+            binding.setting->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
+            updateBinding(binding, 0);
+        }
+        n.block->prepare({.sampleRate = sampleRate, .maxFrames = maxFrames});
+        n.source->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
+        n.source->count = 0;
+        n.source->next = 0;
+        updateSource(n, 0);
+        return;
+    }
     if (!n.block) {
         if (nested) n.outputChannels = channels;
         else if (n.isInput()) n.buffers[0].prepare(n.outputChannels, maxFrames);
@@ -311,7 +401,7 @@ bool NodeGraph::shortenDelay(RuntimeNode& n) {
     for (auto& binding : n.bindings) {
         if (binding.setting != &setting) continue;
         binding.shortened = 0;
-        if (binding.convert(graph.parameters[binding.parameter].min) < loopDelay) return false;
+        if (binding.convert(graph.parameters[*binding.parameter].min) < loopDelay) return false;
         binding.shortened = loopDelay;
         return true;
     }
@@ -352,35 +442,95 @@ RuntimeNode* NodeGraph::find(std::string_view id) {
 void NodeGraph::updateSettings(int start, int frames) {
     chunkStart = start;
     phase = (timeline.store.phase() * factor + start) % controlInterval;
-    for (auto& n : nodes)
+    for (auto& n : nodes) {
         for (auto& binding : n.bindings) updateBinding(binding, frames);
+        if (n.source) updateSource(n, frames);
+    }
 }
 
 void NodeGraph::updateBinding(Binding& binding, int frames) {
     auto& setting = *binding.setting;
-    if (binding.quarterNotes > 0) {
-        setting.points[0] = binding.atTempo(timeline.tempo);
-        return;
-    }
     const auto& store = timeline.store;
-    setting.moving = store.isMoving(binding.parameter) && binding.spec->kind == SettingKind::float_;
-    if (!setting.moving) {
-        setting.points[0] = binding.convert(store.current(binding.parameter));
-        return;
-    }
-    const auto points = store.points(binding.parameter);
-    // The store's points are `step` samples of this scope apart. `from` counts from the first one.
-    const int step = controlInterval * factor;
+    const auto isMoving = [&](const std::optional<size_t>& parameter) { return parameter && store.isMoving(*parameter); };
+    setting.moving = binding.spec->kind == SettingKind::float_ &&
+                     (isMoving(binding.parameter) ||
+                      std::any_of(binding.modulations.begin(), binding.modulations.end(), [&](const Modulation& m) {
+                          return m.source->moving || isMoving(m.amountParameter);
+                      }));
+    const auto valueAt = [&](int position) {
+        double value = binding.constant;
+        if (binding.quarterNotes > 0) value = binding.atTempo(timeline.tempo);
+        // Whole numbers and switches take the value they are heading for.
+        if (binding.parameter)
+            value = binding.convert(setting.moving ? parameterAt(*binding.parameter, position)
+                                                   : store.current(*binding.parameter));
+        if (binding.modulations.empty()) return value;
+        double share = toShare(*binding.spec, value);
+        for (const auto& m : binding.modulations) {
+            const double amount =
+                m.amountParameter ? std::clamp(parameterAt(*m.amountParameter, position), -1.0, 1.0) : m.amount;
+            share += amount * m.source->at(position, factor);
+        }
+        return fromShare(*binding.spec, share);
+    };
     const int from = store.phase() * factor + chunkStart;
     size_t count = 0;
-    for (int at = from - from % controlInterval;; at += controlInterval) {
-        const auto index = static_cast<size_t>(at / step);
-        const int rest = at % step;
-        double value = points[index];
-        if (rest > 0) value += (points[index + 1] - value) * rest / step;
-        setting.points[count++] = binding.convert(value);
-        if (at >= from + frames) break;
+    for (int position = from - from % controlInterval;; position += controlInterval) {
+        setting.points[count++] = valueAt(position);
+        if (!setting.moving || position >= from + frames) break;
     }
+}
+
+// `position` counts samples of this scope from the store's first point.
+double NodeGraph::parameterAt(size_t parameter, int position) const {
+    const auto& store = timeline.store;
+    if (!store.isMoving(parameter)) return store.current(parameter);
+    const auto points = store.points(parameter);
+    const int step = controlInterval * factor;
+    const auto index = static_cast<size_t>(position / step);
+    const int rest = position % step;
+    if (rest == 0) return points[index];
+    return points[index] + (points[index + 1] - points[index]) * rest / step;
+}
+
+// Computes each grid point once, whatever the chunks are, so that the buffer size has no influence.
+void NodeGraph::updateSource(RuntimeNode& n, int frames) {
+    auto& source = *n.source;
+    if (!source.used) return;
+    const int from = timeline.store.phase() * factor + chunkStart;
+    const int offset = from % controlInterval;
+    const int64_t first = (timeline.position * factor + chunkStart) / controlInterval;
+    const auto wanted = static_cast<size_t>((offset + frames + controlInterval - 1) / controlInterval + 1);
+
+    // The last points of the chunk before are the first ones of this one.
+    const auto end = source.first + static_cast<int64_t>(source.count);
+    if (first >= source.first && first < end) {
+        const auto passed = static_cast<size_t>(first - source.first);
+        source.count -= passed;
+        if (passed > 0) std::copy_n(source.points.begin() + static_cast<std::ptrdiff_t>(passed), source.count, source.points.begin());
+    } else {
+        source.count = 0;
+    }
+    source.first = first;
+    source.start = from - offset;
+    source.factor = factor;
+
+    const bool bypassed = wantsBypass(n);
+    for (; source.count < wanted; ++source.count) {
+        const auto index = static_cast<int>(source.count);
+        const int64_t number = first + index;
+        ModPoint point{.index = index,
+                       .steps = source.next == 0 ? 0 : number + 1 - source.next,
+                       .interval = controlInterval / sampleRate};
+        if (timeline.beat)
+            point.beat = *timeline.beat + timeline.beatsPerSample / factor * (chunkStart - offset + index * controlInterval);
+        const double value = n.block->modValue(point);
+        source.points[source.count] = bypassed ? 0 : value;
+        source.next = number + 1;
+    }
+    source.moving = !n.block->holdsStill();
+    for (size_t i = 1; i < wanted; ++i) source.moving = source.moving || source.points[i] != source.points[0];
+    source.latest.store(static_cast<float>(source.points[wanted - 1]), std::memory_order_relaxed);
 }
 
 bool NodeGraph::wantsBypass(const RuntimeNode& n) const {

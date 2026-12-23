@@ -2,12 +2,14 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "engine/block.h"
@@ -28,16 +30,42 @@ struct Timeline {
     bool offline = false;
     std::optional<double> beat = std::nullopt;  // The song position at the start of the chunk.
     double beatsPerSample = 0;    // At the host's sample rate.
+    int64_t position = 0;         // Samples of the host from the start of the grid to the chunk.
 };
 
-// Connects a setting to a parameter or to the tempo.
+// The values of a modulation source at the grid points around the chunk.
+struct SourceValues {
+    std::vector<double> points;
+    size_t count = 0;
+    int64_t first = 0;    // The number of the first point, counted from the start of the grid.
+    int64_t next = 0;     // The number of the point after the last one computed. 0 before any.
+    int start = 0;        // Where the first point lies, in samples of the source's scope from the store's first point.
+    int factor = 1;       // Of the source's scope.
+    bool moving = false;  // Within the chunk.
+    bool used = false;    // By a setting or a stream.
+    std::atomic<float> latest{0};  // For the screen.
+
+    // `position` counts samples of a scope with `scopeFactor` from the store's first point.
+    double at(int position, int scopeFactor) const;
+};
+
+struct Modulation {
+    std::string_view id;
+    const SourceValues* source = nullptr;
+    double amount = 0;
+    std::optional<size_t> amountParameter;
+};
+
+// Connects a setting to what moves it: a parameter, the tempo or modulation sources.
 struct Binding {
     Setting* setting = nullptr;
     const SettingSpec* spec = nullptr;
-    size_t parameter = 0;
+    std::optional<size_t> parameter;
     double factor = 1;            // From the parameter's unit to the setting's.
     std::vector<double> options;  // For choices: the setting's option index for each parameter option.
-    double quarterNotes = 0;      // Above 0 for tempo-synced times, which have no parameter.
+    double quarterNotes = 0;      // Above 0 for tempo-synced times and rates, which have no parameter.
+    double constant = 0;          // The base of a modulated setting with neither.
+    std::vector<Modulation> modulations;
     double shortened = 0;         // Taken off the value to make up for the delay of a feedback loop.
 
     double convert(double value) const;
@@ -70,6 +98,7 @@ struct RuntimeNode {
     std::vector<Binding> bindings;
     std::unique_ptr<NodeGraph> subgraph;  // Only for the structure nodes that run one.
     std::unique_ptr<Block> block;         // Null for the inputs and outputs of the scope.
+    std::unique_ptr<SourceValues> source;  // Only for modulation sources, which never count as needed.
     size_t bus = 0;  // For bus nodes: the index among the buses of its direction and kind.
     bool isMainBus = false;  // Of the audio.
     bool isMidiBus = false;
@@ -129,6 +158,8 @@ public:
 
     // Forgets all sound, without allocating.
     void clear();
+    // Starts the modulation sources anew, in subgraphs too.
+    void restartSources();
     // Frees everything prepare allocated.
     void release();
     // Brings the settings to `start`, counted from the beginning of the engine's chunk in samples of
@@ -154,11 +185,17 @@ private:
     void buildBus(RuntimeNode& n);
     void buildSetting(RuntimeNode& n, const SettingSpec& spec);
     void connect(const std::vector<Edge>& edges);
+    double bindParameter(Binding& binding, const ParamRef& ref) const;
+    double bindBeats(Binding& binding, const BeatsRef& beats) const;
     void sortNodes();
+    using Reach = std::unordered_map<std::string_view, SourceValues*>;
+    void linkSources(Reach reach);
 
     void prepareNode(RuntimeNode& n);
     bool shortenDelay(RuntimeNode& n);
     void updateBinding(Binding& binding, int frames);
+    void updateSource(RuntimeNode& n, int frames);
+    double parameterAt(size_t parameter, int position) const;
     bool wantsBypass(const RuntimeNode& n) const;
     void silenceOutputs(RuntimeNode& n) const;
     AudioView gather(InputPort& port, int frames);

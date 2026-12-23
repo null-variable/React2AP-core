@@ -9,6 +9,9 @@ namespace react2ap {
 
 inline constexpr size_t maxGraphNodes = 4096;
 
+// The furthest the sources can move the setting, as a share of its range.
+double largestAmount(const Graph& graph, const ModRef& ref);
+
 // Expects a graph whose nodes and settings already passed parsing.
 void checkConnections(const Graph& graph, std::vector<GraphError>& errors);
 

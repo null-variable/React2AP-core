@@ -52,8 +52,10 @@ add_library(react2ap_engine STATIC
   src/blocks/formantFilter/formantFilter.cpp
   src/blocks/gain/gain.cpp
   src/blocks/gate/gate.cpp
+  src/blocks/lfo/lfo.cpp
   src/blocks/limiter/limiter.cpp
   src/blocks/loudness/loudness.cpp
+  src/blocks/macro/macro.cpp
   src/blocks/meter/meter.cpp
   src/blocks/mix/mix.cpp
   src/blocks/oversample/oversample.cpp

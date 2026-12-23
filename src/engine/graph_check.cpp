@@ -1,6 +1,7 @@
 #include "engine/graph_check.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,6 +41,7 @@ public:
         for (size_t i = 0; i < graph.subgraphs.size(); ++i)
             checkScope(graph.subgraphs[i].nodes, graph.subgraphs[i].edges, indexPath("subgraphs", i), true);
         checkNesting();
+        checkModulation();
         checkFeedback(graph.nodes, "graph");
         for (size_t i = 0; i < graph.subgraphs.size(); ++i)
             checkFeedback(graph.subgraphs[i].nodes, indexPath("subgraphs", i));
@@ -191,27 +193,116 @@ private:
             fail("E_SCHEMA", "graph", "More than 4096 nodes once every subgraph is copied into place");
     }
 
+    // ---- Modulation
+
+    using Names = std::unordered_set<std::string>;
+
+    // Calls visit(source id, setting name, index of the source) for every reference of a node.
+    template <typename Visit>
+    static void forEachSource(const Node& node, Visit visit) {
+        for (const auto& [name, value] : node.settings)
+            if (const auto* ref = std::get_if<ModRef>(&value))
+                for (size_t i = 0; i < ref->sources.size(); ++i) visit(ref->sources[i].node, name, i);
+    }
+
+    // The sources that a subgraph takes from the graphs around it.
+    const Names& outerSources(const std::string& id, std::unordered_map<std::string, Names>& known) const {
+        const auto [entry, isNew] = known.try_emplace(id);
+        auto& names = entry->second;  // Stays valid while more are added.
+        const auto* subgraph = graph.findSubgraph(id);
+        if (!isNew || !subgraph) return names;  // A subgraph inside itself is reported elsewhere.
+        Names found;
+        for (const auto& node : subgraph->nodes) {
+            forEachSource(node, [&](const std::string& source, const std::string&, size_t) { found.insert(source); });
+            if (usesSubgraph(node)) found.merge(Names(outerSources(constString(node, "subgraph"), known)));
+        }
+        for (const auto& node : subgraph->nodes) found.erase(node.id);
+        names = std::move(found);
+        return names;
+    }
+
+    void checkModulation() {
+        // Every scope, and the scopes that hold a copy of it. The top-level graph comes last.
+        const size_t top = graph.subgraphs.size();
+        const auto nodesOf = [&](size_t scope) -> const std::vector<Node>& {
+            return scope == top ? graph.nodes : graph.subgraphs[scope].nodes;
+        };
+        std::vector<std::unordered_set<size_t>> users(top + 1);
+        std::vector<std::unordered_map<std::string, bool>> isSource(top + 1);
+        for (size_t scope = 0; scope <= top; ++scope)
+            for (const auto& node : nodesOf(scope)) {
+                isSource[scope].emplace(node.id, findBlock(node.type)->modSource != ModSource::none);
+                if (!usesSubgraph(node)) continue;
+                if (const auto* subgraph = graph.findSubgraph(constString(node, "subgraph")))
+                    users[static_cast<size_t>(subgraph - graph.subgraphs.data())].insert(scope);
+            }
+        // Whether every copy of the scope finds the source in itself or around it.
+        const auto isInReach = [&](size_t from, const std::string& id) {
+            std::unordered_set<size_t> seen{from};
+            std::vector<size_t> open{from};
+            while (!open.empty()) {
+                const size_t scope = open.back();
+                open.pop_back();
+                const auto found = isSource[scope].find(id);
+                if (found != isSource[scope].end()) {
+                    if (!found->second) return false;
+                    continue;
+                }
+                if (users[scope].empty()) return false;
+                for (const size_t user : users[scope])
+                    if (seen.insert(user).second) open.push_back(user);
+            }
+            return true;
+        };
+
+        std::unordered_map<std::string, Names> known;
+        for (size_t scope = 0; scope <= top; ++scope) {
+            const auto path = scope == top ? std::string("graph") : indexPath("subgraphs", scope);
+            const auto& nodes = nodesOf(scope);
+            const auto& edges = scope == top ? graph.edges : graph.subgraphs[scope].edges;
+            auto links = edges;
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                forEachSource(nodes[i], [&](const std::string& id, const std::string& setting, size_t index) {
+                    links.push_back({{id, ""}, {nodes[i].id, ""}});
+                    if (isInReach(scope, id)) return;
+                    const auto& ref = std::get<ModRef>(nodes[i].settings.at(setting));
+                    const auto at = indexPath(path + ".nodes", i) + ".settings." + setting + ".mod";
+                    fail("E_PARAM_REF", ref.sources.size() > 1 ? indexPath(at, index) + ".source" : at,
+                         "No such modulation source in this graph or around it: " + id);
+                });
+                if (usesSubgraph(nodes[i]))
+                    for (const auto& id : outerSources(constString(nodes[i], "subgraph"), known))
+                        links.push_back({{id, ""}, {nodes[i].id, ""}});
+            }
+            if (links.size() > edges.size() && !hasCycle(nodes, edges) && hasCycle(nodes, links))
+                fail("E_MOD_CYCLE", path, "A modulation source depends on what it modulates");
+        }
+    }
+
     // ---- Feedback
 
     // The shortest delay the setting can take, in samples at the lowest sample rate.
     double shortestDelay(const Node& node, std::string_view settingName) const {
         const auto& spec = *findBlock(node.type)->findSetting(settingName);
+        // Parameters are clamped to the setting's range, as the engine does.
+        const auto smallest = [&](const ParamRef& ref) {
+            const auto& parameter = *graph.findParameter(ref.id);
+            return std::max(parameter.unit == "s" ? parameter.min * 1000 : parameter.min, spec.min);
+        };
         double value = std::get<double>(*spec.defaultValue);
-        std::string unit = spec.unit;
-
         const auto found = node.settings.find(settingName);
         if (found != node.settings.end()) {
             // Even 1/64t lasts longer than one step at any tempo a host offers.
             if (std::holds_alternative<BeatsRef>(found->second)) return feedbackStepSamples;
             if (const auto* constant = std::get_if<ConstValue>(&found->second)) value = std::get<double>(*constant);
-            if (const auto* ref = std::get_if<ParamRef>(&found->second)) {
-                const auto* parameter = graph.findParameter(ref->id);
-                value = parameter->min;
-                unit = parameter->unit;
+            if (const auto* ref = std::get_if<ParamRef>(&found->second)) value = smallest(*ref);
+            if (const auto* ref = std::get_if<ModRef>(&found->second)) {
+                double base = spec.min;  // For beats, whose length has no lower limit.
+                if (const auto* constant = std::get_if<ConstValue>(&ref->base)) base = std::get<double>(*constant);
+                if (const auto* parameter = std::get_if<ParamRef>(&ref->base)) base = smallest(*parameter);
+                value = fromShare(spec, toShare(spec, base) - largestAmount(graph, *ref));
             }
         }
-        if (unit == "s") value *= 1000;
-        value = std::max(value, spec.min);  // The engine clamps parameters to the setting's range.
         return spec.unit == "samples" ? value : value * lowestSampleRate / 1000;
     }
 
@@ -264,7 +355,7 @@ private:
                        type == "gate" || type == "transient" || type == "dynamicEq";
             case StreamKind::waveform: return type == "scope";
             case StreamKind::correlation: return type == "correlation";
-            case StreamKind::modValue: return false;  // The catalog has no modulation sources yet.
+            case StreamKind::modValue: return findBlock(type)->modSource != ModSource::none;
         }
         return false;
     }
@@ -303,6 +394,19 @@ private:
 };
 
 }  // namespace
+
+double largestAmount(const Graph& graph, const ModRef& ref) {
+    double sum = 0;
+    for (const auto& source : ref.sources) {
+        if (const auto* amount = std::get_if<double>(&source.amount)) {
+            sum += std::abs(*amount);
+            continue;
+        }
+        const auto& parameter = *graph.findParameter(std::get<ParamRef>(source.amount).id);
+        sum += std::min(std::max(std::abs(parameter.min), std::abs(parameter.max)), 1.0);
+    }
+    return sum;
+}
 
 void checkConnections(const Graph& graph, std::vector<GraphError>& errors) { Checker(graph, errors).run(); }
 

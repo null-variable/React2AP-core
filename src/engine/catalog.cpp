@@ -1,7 +1,8 @@
 #include "engine/catalog.h"
 
-#include <cmath>
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace react2ap {
@@ -107,6 +108,14 @@ SettingSpec stereoLink() { return number("stereoLink", "%", 0, 100, 100, CP); }
 SettingSpec detectorLowCut() { return logNumber("detectorLowCut", "Hz", 20, 2000, 20, CPM); }
 SettingSpec detectorHighCut() { return logNumber("detectorHighCut", "Hz", 1000, 20000, 20000, CPM); }
 SettingSpec lookahead() { return changesLatency(choice("lookahead", {"0", "1", "2", "5", "10"}, "0")); }
+
+// A modulation source without ports.
+BlockSpec source(std::string name, ModSource range, std::vector<SettingSpec> settings) {
+    auto b = block(std::move(name), std::move(settings), TailKind::none, ChannelRule::none);
+    b.ports.clear();
+    b.modSource = range;
+    return b;
+}
 
 BlockSpec busIn() {
     auto b = block("busIn", {reference("bus", SettingKind::string)});
@@ -357,6 +366,13 @@ std::vector<BlockSpec> makeCatalog() {
                               number("mix", "%", 0, 100, 100, CPM)},
               TailKind::settings, ChannelRule::stereo),
 
+        // G. Modulation sources
+        source("lfo", ModSource::bipolar,
+               {choice("shape", {"sine", "triangle", "sawUp", "sawDown", "square"}, "sine"),
+                logNumber("rate", "Hz", 0.01, 40, 1, CPBM), number("phase", "", 0, 360, 0, CPM),
+                number("pulseWidth", "%", 1, 99, 50, CPM), toggle("sync", true)}),
+        source("macro", ModSource::unipolar, {number("value", "%", 0, 100, 0, CPM)}),
+
         // K. Analysis
         block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),
                            choice("window", {"hann", "blackmanHarris", "flatTop"}, "hann", C),
@@ -383,6 +399,19 @@ const PortSpec* BlockSpec::findPort(std::string_view portName, bool isInput) con
     for (const auto& p : ports)
         if (p.isInput == isInput && p.name == portName) return &p;
     return nullptr;
+}
+
+double toShare(const SettingSpec& s, double value) {
+    value = std::clamp(value, s.min, s.max);
+    if (s.scale.kind == ScaleKind::log) return std::log(value / s.min) / std::log(s.max / s.min);
+    return (value - s.min) / (s.max - s.min);
+}
+
+double fromShare(const SettingSpec& s, double share) {
+    if (share <= 0) return s.min;
+    if (share >= 1) return s.max;
+    if (s.scale.kind == ScaleKind::log) return s.min * std::pow(s.max / s.min, share);
+    return s.min + (s.max - s.min) * share;
 }
 
 std::span<const BlockSpec> blockCatalog() {

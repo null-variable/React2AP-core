@@ -24,7 +24,17 @@ struct ParamRef { std::string id; };
 struct BeatsRef { double quarterNotes = 0; };
 struct ResourceRef { std::string id; };
 
-using SettingValue = std::variant<ConstValue, ParamRef, BeatsRef, ResourceRef>;
+// Adds the sources, each times its amount, to the base on the setting's 0 to 1 scale.
+struct ModRef {
+    struct Source {
+        std::string node;
+        std::variant<double, ParamRef> amount;  // -1 to 1.
+    };
+    std::vector<Source> sources;
+    std::variant<ConstValue, ParamRef, BeatsRef> base;
+};
+
+using SettingValue = std::variant<ConstValue, ParamRef, BeatsRef, ResourceRef, ModRef>;
 
 enum class PluginKind { effect, instrument, midi };
 

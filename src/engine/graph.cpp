@@ -640,13 +640,66 @@ private:
             return readResourceRef(v["resource"], path + ".resource");
         }
         if (v.hasObjectMember("mod")) {
-            if (spec.changesLatency) fail("E_LATENCY_PARAM", path, spec.name + " cannot be modulated");
-            else if (accepts(acceptsMod))
-                fail("E_PARAM_REF", path + ".mod", "No such source: the catalog has no modulation blocks yet");
-            return {};
+            if (spec.changesLatency) {
+                fail("E_LATENCY_PARAM", path, spec.name + " cannot be modulated");
+                return {};
+            }
+            if (!accepts(acceptsMod)) return {};
+            return readModulation(v, path, spec, count);
         }
         fail("E_SCHEMA", path, "Expected const, param, beats, mod or resource");
         return {};
+    }
+
+    // Whether the sources exist is checked once all nodes are known.
+    std::optional<SettingValue> readModulation(const ValueView& v, const std::string& path, const SettingSpec& spec,
+                                               int count) {
+        const auto errorsBefore = errors.size();
+        ModRef ref;
+        const auto readSource = [&](const ValueView& id, const std::string& idPath, const ValueView& amount,
+                                    const std::string& amountPath) {
+            ref.sources.push_back({readIdentifier(id, idPath), readAmount(amount, amountPath)});
+        };
+        if (v["mod"].isArray()) {
+            if (!checkFields(v, path, {"mod", "base"})) return {};
+            if (v["mod"].size() == 0) fail("E_SCHEMA", path + ".mod", "Expected at least one source");
+            forEachItem(v["mod"], path + ".mod", [&](const ValueView& item, const std::string& at) {
+                if (checkFields(item, at, {"source", "amount"}))
+                    readSource(item["source"], at + ".source", item["amount"], at + ".amount");
+            });
+        } else {
+            if (!checkFields(v, path, {"mod", "amount", "base"})) return {};
+            readSource(v["mod"], path + ".mod", v["amount"], path + ".amount");
+        }
+
+        const auto base = v["base"];
+        if (base.isObject() && (base.hasObjectMember("mod") || base.hasObjectMember("resource"))) {
+            fail("E_SCHEMA", path + ".base", "Expected const, param or beats");
+            return {};
+        }
+        const auto value = readSetting(base, path + ".base", spec, count);
+        if (!value || errors.size() != errorsBefore) return {};
+        if (const auto* constant = std::get_if<ConstValue>(&*value)) ref.base = *constant;
+        else if (const auto* parameter = std::get_if<ParamRef>(&*value)) ref.base = *parameter;
+        else ref.base = std::get<BeatsRef>(*value);
+        return SettingValue{std::move(ref)};
+    }
+
+    std::variant<double, ParamRef> readAmount(const ValueView& v, const std::string& path) {
+        if (!v.isObject()) {
+            const double amount = readNumber(v, path).value_or(0);
+            if (std::abs(amount) > 1) fail("E_RANGE", path, "The amount must be from -1 to 1");
+            return amount;
+        }
+        if (!checkFields(v, path, {"param"})) return 0.0;
+        auto id = readIdentifier(v["param"], path + ".param");
+        if (id.empty()) return 0.0;
+        const auto found = parametersById.find(id);
+        if (found == parametersById.end())
+            fail("E_PARAM_REF", path + ".param", "No such parameter: " + id);
+        else if (found->second->type != ParamType::float_ || !found->second->unit.empty())
+            fail("E_UNIT", path + ".param", "An amount needs a float parameter without a unit");
+        return ParamRef{std::move(id)};
     }
 
     std::optional<SettingValue> readResourceRef(const ValueView& v, const std::string& path) {

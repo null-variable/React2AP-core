@@ -23,6 +23,10 @@ struct Engine::Impl {
             if (nodes.all()[i].isInput() && nodes.all()[i].isMainBus) mainInput = i;
         for (const auto& stream : graph.streams) {
             auto* node = nodes.find(stream.node);
+            if (stream.kind == StreamKind::modValue) {
+                modOutlets.push_back({&stream, node->source.get(), false, std::nullopt});
+                continue;
+            }
             const auto found =
                 std::find_if(feeds.begin(), feeds.end(), [&](const Feed& feed) { return feed.node == node; });
             auto& feed = found == feeds.end() ? feeds.emplace_back(Feed{node, {}}) : *found;
@@ -44,6 +48,13 @@ struct Engine::Impl {
         }
     };
 
+    struct ModOutlet {
+        const Stream* stream;
+        const SourceValues* source;
+        bool subscribed;
+        std::optional<float> sent;  // Only changes are passed on.
+    };
+
     const Graph graph;
     ParameterStore store;
     std::vector<ImpulseSlot> impulses;  // One for each resource. Those of other kinds stay empty.
@@ -56,6 +67,7 @@ struct Engine::Impl {
     int maxFrames = 0;
     std::atomic<int64_t> tail{0};
     std::vector<Feed> feeds;  // Message thread.
+    std::vector<ModOutlet> modOutlets;  // Message thread.
 
     bool canBypass() const { return hostBypassParameter && mainInput; }
 
@@ -63,8 +75,11 @@ struct Engine::Impl {
         maxFrames = frames;
         timeline.sampleRate = rate;
         timeline.tempo = 120;
+        timeline.beat.reset();
+        timeline.position = 0;
         store.prepare(rate, frames);
         nodes.prepare(rate, frames, 1, 0);
+        nodes.restartSources();  // Preparing computed their first values without a song position.
 
         hostBypass.prepare(rate, nodes.latencySamples());
         if (canBypass()) {
@@ -73,6 +88,7 @@ struct Engine::Impl {
         }
         updateTail();
         for (auto& feed : feeds) feed.node->block->stream()->setActive(feed.isSubscribed());
+        for (auto& outlet : modOutlets) outlet.sent.reset();
     }
 
     bool isActive() const { return maxFrames > 0; }
@@ -86,6 +102,12 @@ struct Engine::Impl {
                 if (isActive() && feed.isSubscribed() != before) feed.node->block->stream()->setActive(!before);
                 return true;
             }
+        for (auto& outlet : modOutlets) {
+            if (outlet.stream->id != id) continue;
+            outlet.subscribed = subscribed;
+            outlet.sent.reset();
+            return true;
+        }
         return false;
     }
 
@@ -97,6 +119,13 @@ struct Engine::Impl {
             for (const auto& outlet : feed.outlets)
                 if (outlet.subscribed) receive(*outlet.stream, data);
         }
+        for (auto& outlet : modOutlets) {
+            if (!outlet.subscribed) continue;
+            const float value = outlet.source->latest.load(std::memory_order_relaxed);
+            if (outlet.sent == value) continue;
+            outlet.sent = value;
+            receive(*outlet.stream, ModData{value});
+        }
     }
 
     void deactivate() {
@@ -107,7 +136,9 @@ struct Engine::Impl {
 
     void reset() {
         store.reset();
+        timeline.position = 0;
         nodes.clear();
+        nodes.restartSources();
         if (!canBypass()) return;
         hostBypass.snap(store.current(*hostBypassParameter) != 0);
         hostBypassDelay.reset();
@@ -127,6 +158,7 @@ struct Engine::Impl {
             writeOutputs(data, offset, frames);
             idle = isIdle();
             offset += frames;
+            timeline.position += frames;
         }
         store.endBuffer();
         updateTail();

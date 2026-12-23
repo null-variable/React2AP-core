@@ -659,6 +659,32 @@
       "tail": "settings",
       "channels": "stereo"
     },
+    "lfo": {
+      "versions": [1],
+      "ports": {  },
+      "settings": {
+        "shape": { "kind": "choice", "options": ["sine", "triangle", "sawUp", "sawDown", "square"], "default": "sine", "accepts": ["const", "param"] },
+        "rate": { "kind": "float", "unit": "Hz", "min": 0.01, "max": 40, "default": 1, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "phase": { "kind": "float", "unit": null, "min": 0, "max": 360, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "pulseWidth": { "kind": "float", "unit": "%", "min": 1, "max": 99, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "sync": { "kind": "bool", "default": true, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none",
+      "modSource": "bipolar"
+    },
+    "macro": {
+      "versions": [1],
+      "ports": {  },
+      "settings": {
+        "value": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none",
+      "modSource": "unipolar"
+    },
     "analyzer": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },

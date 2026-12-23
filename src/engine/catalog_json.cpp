@@ -103,7 +103,10 @@ std::string blockText(const BlockSpec& b) {
     out += "      },\n";
     out += "      \"latency\": " + quoted(latencyNames[static_cast<int>(b.latency)]) + ",\n";
     out += "      \"tail\": " + quoted(tailNames[static_cast<int>(b.tail)]) + ",\n";
-    out += "      \"channels\": " + quoted(channelNames[static_cast<int>(b.channels)]) + "\n";
+    out += "      \"channels\": " + quoted(channelNames[static_cast<int>(b.channels)]);
+    if (b.modSource != ModSource::none)
+        out += ",\n      \"modSource\": " + quoted(b.modSource == ModSource::unipolar ? "unipolar" : "bipolar");
+    out += "\n";
     return out + "    }";
 }
 

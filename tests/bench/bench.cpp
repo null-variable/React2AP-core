@@ -29,6 +29,7 @@ struct Entry {
     double budget;  // In percent of real time.
     std::string subgraphs = "";
     std::string stream = "";  // The kind to subscribe to.
+    std::string sources = "";  // Modulation source nodes.
 };
 
 std::string eqBands() {
@@ -62,7 +63,7 @@ std::vector<float> noise(size_t length) {
 // The fastest of several rounds, which other programs disturb the least. Below 0 on failure.
 double measure(const Entry& entry, const std::array<std::vector<float>, 2>& input) {
     Document d;
-    d.nodes = node("n", entry.type, entry.settings);
+    d.nodes = node("n", entry.type, entry.settings) + (entry.sources.empty() ? "" : ",") + entry.sources;
     d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
     d.subgraphs = entry.subgraphs;
     d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
@@ -121,6 +122,7 @@ int main() {
         {"convolution, 3 s, zero", "convolution", R"("ir":{"resource":"room"})", 3},
         {"saturator, oversampled 4x", "oversample", R"("factor":{"const":"4"},"subgraph":{"const":"body"})", 1,
          subgraph("body", node("s", "saturator"), edge("sub_in:out", "s:in") + "," + edge("s:out", "sub_out:in"))},
+        {"gain, moved by an lfo", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "lfo")},
         {"analyzer, idle", "analyzer", "", 0.01},
         {"analyzer, subscribed", "analyzer", "", 0.2, "", "spectrum"},
         {"meter, idle", "meter", "", 0.01},

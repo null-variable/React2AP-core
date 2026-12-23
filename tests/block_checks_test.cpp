@@ -53,7 +53,8 @@ std::vector<const SettingSpec*> settingsOf(const BlockSpec& block) {
 std::vector<const BlockSpec*> testedBlocks() {
     std::vector<const BlockSpec*> blocks;
     for (const auto& block : blockCatalog())
-        if (block.name != "busIn" && block.name != "busOut") blocks.push_back(&block);
+        // Modulation sources make no sound. modulation_test.cpp checks them.
+        if (block.name != "busIn" && block.name != "busOut" && !block.ports.empty()) blocks.push_back(&block);
     return blocks;
 }
 
