@@ -29,6 +29,7 @@ add_executable(react2ap_tests
   halfband_test.cpp
   handoff_test.cpp
   impulse_test.cpp
+  json_test.cpp
   parameter_text_test.cpp
   partitioned_convolver_test.cpp
   runner_test.cpp
