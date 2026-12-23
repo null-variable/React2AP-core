@@ -220,6 +220,10 @@ add_custom_target(update-contracts
   VERBATIM
 )
 
+if(APPLE)
+  include(cmake/package.cmake)
+endif()
+
 if(REACT2AP_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

@@ -27,3 +27,35 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+
+  package:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: brew install ninja
+      - run: cmake --preset package
+      - run: cmake --build --preset package
+      - name: Run the runner on both architectures
+        timeout-minutes: 5
+        run: |
+          mkdir check
+          cp contracts/fixtures/my-filter/graph.json check/
+          echo '{"graph":"graph.json","output":"out.wav","input":{"signal":"sine","seconds":1}}' > check/job.json
+          for arch in arm64 x86_64; do
+            arch -$arch build/package/package/bin/react2ap_runner check/job.json
+          done
+      - name: Check the architectures and the signature
+        run: |
+          cd build/package/package
+          for file in bin/* plugins/*/Contents/MacOS/* plugins/React2AP.app/Contents/PlugIns/*/Contents/MacOS/*; do
+            lipo -archs "$file" | grep -w arm64 | grep -w x86_64
+          done
+          codesign --verify --deep --strict plugins/React2AP.app
+      # An artifact does not keep the permission to run a file, an archive does.
+      - run: tar -czf engine-darwin.tar.gz -C build/package package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-darwin
+          path: engine-darwin.tar.gz
+          if-no-files-found: error

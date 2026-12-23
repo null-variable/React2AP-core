@@ -25,6 +25,20 @@ sanitizer) and `release`.
 | `update-golden` | Writes the reference sounds in `tests/golden/` again. Only for sounds that are meant to change |
 | `react2ap_bench` | Measures each block against its performance budget. Use the `release` preset |
 
+## The engine package
+
+The SDK installs the engine ready built. On macOS this makes the contents of that package in
+`build/package/package`, for Apple silicon and Intel, from macOS 13.3 on:
+
+```sh
+cmake --preset package
+cmake --build --preset package
+```
+
+It has the programs in `bin/`, the plugins without a `graph.json` in `plugins/`, `contracts/`, `LICENSE`, and
+`NOTICE` with the licences of all software in the binaries. A new dependency needs an entry in
+`cmake/package.cmake`. The version of the package is `engine` in `contracts/versions.json`.
+
 ## Rendering without a DAW
 
 `react2ap_runner job.json` runs a plugin's `graph.json` with the same engine as the plugins, writes the
