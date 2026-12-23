@@ -61,10 +61,12 @@ add_library(react2ap_engine STATIC
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp
   src/blocks/polarity/polarity.cpp
+  src/blocks/random/random.cpp
   src/blocks/reverb/reverb.cpp
   src/blocks/saturator/saturator.cpp
   src/blocks/scope/scope.cpp
   src/blocks/select/select.cpp
+  src/blocks/stepSequencer/stepSequencer.cpp
   src/blocks/stereo/stereo.cpp
   src/blocks/transient/transient.cpp
   src/blocks/waveshaper/waveshaper.cpp

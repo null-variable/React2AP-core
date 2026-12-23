@@ -35,11 +35,28 @@ double lastLevel(const Document& d, const std::vector<Event>& events = {}) {
 }
 
 // The gain ranges over 144 dB, so a source moves this one by 36 dB each way from the middle.
-Document gainFromLfo(const std::string& settings) {
-    return modulatedGain(mod("l", "0.25", R"({"const":-48})"), node("l", "lfo", settings));
+Document gainFrom(const std::string& type, const std::string& settings) {
+    return modulatedGain(mod("l", "0.25", R"({"const":-48})"), node("l", type, settings));
 }
 
+Document gainFromLfo(const std::string& settings) { return gainFrom("lfo", settings); }
+
+// The value of the source at a grid point.
 double lfoValue(const Stereo& out, size_t point) { return (decibels(out[0][point * 16]) + 48) / 36; }
+
+// Plays 9600 samples at 120 BPM, where a quarter note lasts 24000. Without a beat the host is stopped.
+Stereo playFrom(const Document& d, std::optional<double> beat) {
+    const auto engine = makeEngine(d);
+    engine->activate(48000, 480);
+    auto audio = constant(9600, 1, 1);
+    for (int start = 0; start < 9600; start += 480) {
+        const HostInput input{{audio[0].data() + start, audio[1].data() + start}};
+        const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
+        engine->process({{&input, 1}, {&output, 1}, {}, 480, 120, true, beat});
+        if (beat) *beat += 480 / 24000.0;
+    }
+    return audio;
+}
 
 std::string codes(const Document& d) {
     const auto result = parseGraph(d.json());
@@ -117,18 +134,8 @@ TEST_CASE("lfo shapes") {
 }
 
 TEST_CASE("an lfo in beats follows the song position while the host plays") {
-    // A quarter note at 120 BPM lasts 24000 samples.
     const auto play = [](const std::string& settings, std::optional<double> beat) {
-        const auto engine = makeEngine(gainFromLfo(R"("rate":{"beats":"1/4"})" + settings));
-        engine->activate(48000, 480);
-        auto audio = constant(9600, 1, 1);
-        for (int start = 0; start < 9600; start += 480) {
-            const HostInput input{{audio[0].data() + start, audio[1].data() + start}};
-            const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
-            engine->process({{&input, 1}, {&output, 1}, {}, 480, 120, true, beat});
-            if (beat) *beat += 480 / 24000.0;
-        }
-        return audio;
+        return playFrom(gainFromLfo(R"("rate":{"beats":"1/4"})" + settings), beat);
     };
     const auto playing = play("", 3.25);
     CHECK(std::fabs(lfoValue(playing, 0) - 1) < 1e-4);
@@ -137,6 +144,69 @@ TEST_CASE("an lfo in beats follows the song position while the host plays") {
     CHECK(std::fabs(lfoValue(stopped, 0)) < 1e-4);
     CHECK(std::fabs(lfoValue(stopped, 375) - 1) < 1e-4);
     CHECK(largestDifference(play(R"(,"sync":{"const":false})", 3.25), stopped) == 0);
+}
+
+TEST_CASE("stepSequencer") {
+    // 30 Hz makes a step of 100 grid points.
+    const std::string steps =
+        R"("steps":{"const":4},"step1":{"const":100},"step2":{"const":-50},"step3":{"const":0},"step4":{"const":50})";
+    const auto check = [&](const std::string& settings, const std::vector<std::pair<size_t, double>>& expected) {
+        const auto out = render(gainFrom("stepSequencer", steps + R"(,"rate":{"const":30})" + settings), constant(9600, 1, 1));
+        for (const auto& [point, value] : expected) {
+            CAPTURE(settings);
+            CAPTURE(point);
+            CHECK(std::fabs(lfoValue(out, point) - value) < 1e-4);
+        }
+    };
+    check("", {{0, 1}, {50, 1}, {99, 1}, {150, -0.5}, {250, 0}, {350, 0.5}, {450, 1}, {550, -0.5}});
+    check(R"(,"glide":{"const":50})", {{40, 1}, {75, 0.25}, {140, -0.5}, {375, 0.75}});
+    check(R"(,"swing":{"const":50})", {{140, 1}, {160, -0.5}, {195, -0.5}, {210, 0}, {340, 0}, {360, 0.5}});
+    // The glide covers the end of the longer step.
+    check(R"(,"swing":{"const":50},"glide":{"const":50})", {{70, 1}, {120, 0.1}, {160, -0.5}});
+
+    const auto synced = gainFrom("stepSequencer", steps + R"(,"rate":{"beats":"1/4"})");
+    CHECK(std::fabs(lfoValue(playFrom(synced, 3.5), 0) - 0.5) < 1e-4);
+    CHECK(std::fabs(lfoValue(playFrom(synced, 5.5), 0) + 0.5) < 1e-4);
+    CHECK(std::fabs(lfoValue(playFrom(synced, -0.5), 0) - 0.5) < 1e-4);  // Before the song starts.
+    CHECK(std::fabs(lfoValue(playFrom(synced, std::nullopt), 0) - 1) < 1e-4);
+}
+
+TEST_CASE("random") {
+    const auto play = [](const std::string& settings) {
+        return render(gainFrom("random", R"("rate":{"const":30})" + settings), constant(48000, 1, 1));
+    };
+    const auto held = play("");
+    const auto smooth = play(R"(,"mode":{"const":"smooth"})");
+    double lowest = 1, highest = -1;
+    for (size_t step = 0; step + 1 < 30; ++step) {
+        CAPTURE(step);
+        const double value = lfoValue(held, step * 100 + 50);
+        const double next = lfoValue(held, step * 100 + 150);
+        CHECK(std::fabs(value) <= 1.0001);
+        CHECK(std::fabs(lfoValue(held, step * 100 + 5) - value) < 1e-4);
+        CHECK(std::fabs(lfoValue(held, step * 100 + 95) - value) < 1e-4);
+        CHECK(std::fabs(next - value) > 1e-4);
+        CHECK(std::fabs(lfoValue(smooth, step * 100 + 50) - (value + next) / 2) < 1e-3);
+        lowest = std::min(lowest, value);
+        highest = std::max(highest, value);
+    }
+    CHECK(lowest < -0.5);
+    CHECK(highest > 0.5);
+    CHECK(largestDifference(play(""), held) == 0);
+    CHECK(largestDifference(play(R"(,"seed":{"const":1})"), held) > 0.01f);
+}
+
+TEST_CASE("the buffer size has no influence on any free source") {
+    const std::vector<std::pair<std::string, std::string>> sources{
+        {"stepSequencer", R"("step1":{"const":80},"step2":{"const":-60},"glide":{"const":30},"swing":{"const":20})"},
+        {"random", R"("rate":{"const":20},"mode":{"const":"smooth"})"},
+    };
+    for (const auto& [type, settings] : sources) {
+        CAPTURE(type);
+        const auto d = gainFrom(type, settings);
+        const auto whole = render(d, noise(24000));
+        for (const int size : {1, 37, 1000}) CHECK(largestDifference(render(d, noise(24000), size), whole) < 1e-5f);
+    }
 }
 
 TEST_CASE("the buffer size has no influence on modulation") {

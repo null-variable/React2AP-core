@@ -117,6 +117,20 @@ BlockSpec source(std::string name, ModSource range, std::vector<SettingSpec> set
     return b;
 }
 
+BlockSpec stepSequencer() {
+    constexpr int maxSteps = 32;
+    std::vector<SettingSpec> settings{integer("steps", "", 1, maxSteps, 16, C)};
+    for (int n = 1; n <= maxSteps; ++n)
+        settings.push_back(existsFrom(n, number("step" + std::to_string(n), "%", -100, 100, 0, CP)));
+    settings.push_back(logNumber("rate", "Hz", 0.05, 50, 8, CPBM));
+    settings.push_back(number("glide", "%", 0, 100, 0, CPM));
+    settings.push_back(number("swing", "%", 0, 75, 0, CPM));
+    settings.push_back(toggle("sync", true));
+    auto b = source("stepSequencer", ModSource::bipolar, std::move(settings));
+    b.countSetting = "steps";
+    return b;
+}
+
 BlockSpec busIn() {
     auto b = block("busIn", {reference("bus", SettingKind::string)});
     b.ports = {output("out"), output("midiOut", PortKind::midi)};
@@ -371,6 +385,10 @@ std::vector<BlockSpec> makeCatalog() {
                {choice("shape", {"sine", "triangle", "sawUp", "sawDown", "square"}, "sine"),
                 logNumber("rate", "Hz", 0.01, 40, 1, CPBM), number("phase", "", 0, 360, 0, CPM),
                 number("pulseWidth", "%", 1, 99, 50, CPM), toggle("sync", true)}),
+        stepSequencer(),
+        source("random", ModSource::bipolar,
+               {choice("mode", {"hold", "smooth"}, "hold"), logNumber("rate", "Hz", 0.01, 50, 2, CPBM),
+                integer("seed", "", 0, 65535, 0, C)}),
         source("macro", ModSource::unipolar, {number("value", "%", 0, 100, 0, CPM)}),
 
         // K. Analysis
