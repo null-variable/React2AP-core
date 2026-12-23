@@ -24,6 +24,7 @@ std::unique_ptr<Block> makeDelay(const Settings& settings);
 std::unique_ptr<Block> makeDelaySamples(const Settings& settings);
 std::unique_ptr<Block> makeDynamicEq(const Settings& settings);
 std::unique_ptr<Block> makeEnvelope(const Settings& settings);
+std::unique_ptr<Block> makeEnvelopeFollower(const Settings& settings);
 std::unique_ptr<Block> makeEq(const Settings& settings);
 std::unique_ptr<Block> makeFeedback(const Settings& settings);
 std::unique_ptr<Block> makeFilter(const Settings& settings);

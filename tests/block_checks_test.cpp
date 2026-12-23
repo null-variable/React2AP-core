@@ -53,13 +53,14 @@ std::vector<const SettingSpec*> settingsOf(const BlockSpec& block) {
 std::vector<const BlockSpec*> testedBlocks() {
     std::vector<const BlockSpec*> blocks;
     for (const auto& block : blockCatalog())
-        // Modulation sources make no sound. modulation_test.cpp checks them.
-        if (block.name != "busIn" && block.name != "busOut" && block.modSource == ModSource::none) blocks.push_back(&block);
+        // Modulation sources without audio make no sound. modulation_test.cpp checks them.
+        if (block.name != "busIn" && block.name != "busOut" && (block.modSource == ModSource::none || block.findPort("in", true)))
+            blocks.push_back(&block);
     return blocks;
 }
 
 bool onlyMeasures(const BlockSpec& block) {
-    for (const char* name : {"analyzer", "meter", "loudness", "scope", "correlation"})
+    for (const char* name : {"analyzer", "meter", "loudness", "scope", "correlation", "envelopeFollower"})
         if (block.name == name) return true;
     return false;
 }

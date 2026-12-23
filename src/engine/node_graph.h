@@ -46,6 +46,7 @@ struct SourceValues {
     int factor = 1;       // Of the source's scope.
     bool moving = false;  // Within the chunk.
     bool used = false;    // By a setting or a stream.
+    bool listening = false;  // Heard something since the block's last reset.
     std::atomic<float> latest{0};  // For the screen.
 
     // `position` counts samples of a scope with `scopeFactor` from the store's first point.
@@ -101,7 +102,7 @@ struct RuntimeNode {
     std::vector<Binding> bindings;
     std::unique_ptr<NodeGraph> subgraph;  // Only for the structure nodes that run one.
     std::unique_ptr<Block> block;         // Null for the inputs and outputs of the scope.
-    std::unique_ptr<SourceValues> source;  // Only for modulation sources, which never count as needed.
+    std::unique_ptr<SourceValues> source;  // Only for modulation sources. Those without audio never count as needed.
     size_t bus = 0;  // For bus nodes: the index among the buses of its direction and kind.
     bool isMainBus = false;  // Of the audio.
     bool isMidiBus = false;
@@ -120,6 +121,10 @@ struct RuntimeNode {
     bool early = false;    // Every path to here has a delay that was shortened by the loop's delay.
     int64_t tail = 0;      // Of everything up to and including this node.
 
+    // The values at some grid points of a chunk depend on audio of the same chunk, so the settings
+    // are only complete when the node's turn comes.
+    bool late = false;
+
     bool alwaysNeeded = false;
     bool needed = false;
     bool running = false;
@@ -135,6 +140,8 @@ struct RuntimeNode {
     bool isInput() const { return node->type == "busIn"; }
     bool isOutput() const { return node->type == "busOut"; }
     bool canBypass() const { return constantBypass || bypassParameter; }
+    // Whether something uses the value that the node takes from its audio.
+    bool isListening() const { return source && source->used && !inputs.empty(); }
     bool isSilent() const {
         return std::all_of(outputs.begin(), outputs.end(), [](const AudioView& view) { return view.silent; });
     }
@@ -193,9 +200,12 @@ private:
     void sortNodes();
     using Reach = std::unordered_map<std::string_view, SourceValues*>;
     void linkSources(Reach reach);
+    void findLateNodes();
 
     void prepareNode(RuntimeNode& n);
+    void prepareSource(RuntimeNode& n);
     bool shortenDelay(RuntimeNode& n);
+    void updateNode(RuntimeNode& n, int frames);
     void updateBinding(Binding& binding, int frames);
     void updateSource(RuntimeNode& n, int frames);
     void sendMidi(RuntimeNode& n, int64_t end) const;
@@ -205,6 +215,8 @@ private:
     AudioView gather(InputPort& port, int frames);
     void processNode(RuntimeNode& n, int frames);
     void runBlock(RuntimeNode& n, bool silent, int frames);
+    void listen(RuntimeNode& n, int frames);
+    ProcessArgs argsFor(const RuntimeNode& n, int frames) const;
     bool hasFaded(RuntimeNode& n) const;
 
     const Graph& graph;

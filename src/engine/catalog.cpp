@@ -117,6 +117,12 @@ BlockSpec source(std::string name, ModSource range, std::vector<SettingSpec> set
     return b;
 }
 
+// A modulation source that listens to audio and passes it on.
+BlockSpec listener(BlockSpec b, ModSource range) {
+    b.modSource = range;
+    return b;
+}
+
 BlockSpec withMidiInput(BlockSpec b) {
     b.ports.push_back(input("midiIn", PortKind::midi));
     return b;
@@ -395,6 +401,11 @@ std::vector<BlockSpec> makeCatalog() {
                               number("hold", "ms", 0, 5000, 0, CPBM), logNumber("decay", "ms", 1, 20000, 200, CPBM),
                               number("sustain", "%", 0, 100, 70, CPM), logNumber("release", "ms", 1, 20000, 300, CPBM),
                               number("curve", "%", -100, 100, 50, CP), toggle("retrigger", true)})),
+        listener(withSidechain(block("envelopeFollower",
+                                     {detector("peak"), logNumber("attack", "ms", 0.1, 500, 10, CPM),
+                                      logNumber("release", "ms", 1, 5000, 150, CPM),
+                                      number("floor", "dB", -96, -6, -48, CP), number("ceiling", "dB", -48, 24, 0, CP)})),
+                 ModSource::unipolar),
         stepSequencer(),
         source("random", ModSource::bipolar,
                {choice("mode", {"hold", "smooth"}, "hold"), logNumber("rate", "Hz", 0.01, 50, 2, CPBM),
@@ -411,11 +422,13 @@ std::vector<BlockSpec> makeCatalog() {
                            choice("overlap", {"0", "50", "75"}, "50", C),
                            choice("channel", {"mid", "side", "left", "right"}, "mid", C),
                            number("average", "ms", 0, 2000, 100, C), number("slope", "dB", 0, 6, 0, C)}),
-        block("meter", {toggle("truePeak", false, C), number("rmsWindow", "ms", 50, 3000, 300, C)}),
+        listener(block("meter", {toggle("truePeak", false, C), number("rmsWindow", "ms", 50, 3000, 300, C)}),
+                 ModSource::unipolar),
         block("loudness", {toggle("reset", false)}),
         block("scope", {number("length", "ms", 5, 4000, 50, C), integer("points", "", 64, 4096, 512, C),
                         choice("trigger", {"none", "rising", "beat"}, "rising", C)}),
-        block("correlation", {number("window", "ms", 50, 1000, 300, C), integer("points", "", 0, 4096, 1024, C)}),
+        listener(block("correlation", {number("window", "ms", 50, 1000, 300, C), integer("points", "", 0, 4096, 1024, C)}),
+                 ModSource::bipolar),
     };
 }
 

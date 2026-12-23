@@ -1,9 +1,11 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <utility>
 
 #include "blocks/registry.h"
+#include "dsp/sliding_sums.h"
 #include "dsp/sum_window.h"
 #include "engine/stream.h"
 #include "platform/handoff.h"
@@ -20,35 +22,53 @@ public:
         sampleRate = info.sampleRate;
         pointCount = static_cast<size_t>(points.value());
         window.prepare(windowSetting.value() * sampleRate / 1000);
+        recent.prepare(windowSetting.value() * sampleRate / 1000);
         samples.prepare(2 * pointCount, 2 * static_cast<size_t>(info.maxFrames));
         reset();
     }
 
-    void reset() override { pending = {}; }
+    void reset() override {
+        recent.reset();
+        pending = {};
+    }
 
     void process(const ProcessArgs& args) override {
-        if (!isActive()) return reset();
         const auto& in = args.inputs[0].channels;
-        double left = 0, right = 0, both = 0;
-        for (int i = 0; i < args.frames; ++i) {
-            const float l = in[0][i], r = in[1][i];
-            left += static_cast<double>(l * l);
-            right += static_cast<double>(r * r);
-            both += static_cast<double>(l * r);
+        const auto add = [&](std::array<double, 3>& sums, int first, int frames) {
+            double left = 0, right = 0, both = 0;
+            for (int i = first; i < first + frames; ++i) {
+                const float l = in[0][i], r = in[1][i];
+                left += static_cast<double>(l * l);
+                right += static_cast<double>(r * r);
+                both += static_cast<double>(l * r);
+            }
+            sums[0] += left;
+            sums[1] += right;
+            sums[2] += both;
+        };
+        if (args.heard) recent.listen(args, add, [&] { return modValue({}); });
+        if (!isActive()) {
+            pending = {};
+            return;
         }
-        pending.values[0] += left;
-        pending.values[1] += right;
-        pending.values[2] += both;
+        add(pending.values, 0, args.frames);
         pending.frames += args.frames;
         if (pointCount > 0)
             samples.write(2 * static_cast<size_t>(args.frames), [&](size_t i) { return in[i % 2][i / 2]; });
         if (box.post(pending)) pending = {};
     }
 
+    double modValue(const ModPoint&) override { return correlationOf(recent.total()); }
     bool passesInput() const override { return true; }
     StreamSource* stream() override { return this; }
 
 private:
+    // 0 for silence. Rounding can leave a sum of squares slightly below 0.
+    static double correlationOf(const std::array<double, 3>& sums) {
+        const double size = std::sqrt(std::max(0.0, sums[0]) * std::max(0.0, sums[1]));
+        return size > 1e-12 ? std::clamp(sums[2] / size, -1.0, 1.0) : 0.0;
+    }
+
     void restart() override {
         Sums<3> old;
         box.take(old);
@@ -85,9 +105,7 @@ private:
 
     void show(const Sums<3>& sums, CorrelationData data, StreamData& out) {
         window.add(sums);
-        const auto total = window.total().values;
-        const double size = std::sqrt(total[0] * total[1]);
-        data.value = size > 1e-12 ? static_cast<float>(std::clamp(total[2] / size, -1.0, 1.0)) : 0.0f;
+        data.value = static_cast<float>(correlationOf(window.total().values));
         out = std::move(data);
     }
 
@@ -97,6 +115,7 @@ private:
     size_t pointCount = 0;
 
     Sums<3> pending;  // Audio thread. Squares of left and right, then their product.
+    SlidingSums<3> recent;  // For the modulation value.
     Mailbox<Sums<3>> box;
     Ring<float> samples;  // Left and right in turn.
 

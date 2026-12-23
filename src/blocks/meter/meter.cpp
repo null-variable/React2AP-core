@@ -5,6 +5,7 @@
 
 #include "blocks/registry.h"
 #include "dsp/decibels.h"
+#include "dsp/sliding_sums.h"
 #include "dsp/sum_window.h"
 #include "dsp/true_peak.h"
 #include "engine/stream.h"
@@ -21,21 +22,22 @@ public:
         sampleRate = info.sampleRate;
         channels = info.outputChannels;
         window.prepare(rmsWindow.value() * sampleRate / 1000);
+        recent.prepare(rmsWindow.value() * sampleRate / 1000);
         reset();
     }
 
     void reset() override {
-        pending = {};
-        for (auto& detector : detectors) detector.reset();
-        measuring = false;
+        recent.reset();
+        restartMeasuring();
     }
 
     void process(const ProcessArgs& args) override {
+        if (args.heard) listen(args);
         if (!isActive()) {
             measuring = false;
             return;
         }
-        if (!measuring) reset();
+        if (!measuring) restartMeasuring();
         measuring = true;
         const bool interpolates = truePeak.value() != 0;
         for (size_t c = 0; c < static_cast<size_t>(channels); ++c) {
@@ -53,6 +55,13 @@ public:
         if (box.post(pending)) pending = {};
     }
 
+    // The louder channel's RMS level, from 0 at -60 dBFS to 1 at 0 dBFS.
+    double modValue(const ModPoint&) override {
+        const auto& squares = recent.total();
+        const double mean = std::max({squares[0], squares[1], 0.0}) / recent.frames();
+        return std::clamp(static_cast<double>(toDecibels(static_cast<float>(std::sqrt(mean)))) / 60 + 1, 0.0, 1.0);
+    }
+
     bool passesInput() const override { return true; }
     StreamSource* stream() override { return this; }
 
@@ -61,6 +70,24 @@ private:
         std::array<float, 2> peak{};
         Sums<2> squares;
     };
+
+    void restartMeasuring() {
+        pending = {};
+        for (auto& detector : detectors) detector.reset();
+        measuring = false;
+    }
+
+    void listen(const ProcessArgs& args) {
+        const auto add = [&](SlidingSums<2>::Values& sums, int first, int frames) {
+            for (size_t c = 0; c < static_cast<size_t>(channels); ++c) {
+                const float* in = args.inputs[0].channels[c] + first;
+                double squares = 0;
+                for (int i = 0; i < frames; ++i) squares += static_cast<double>(in[i] * in[i]);
+                sums[c] += squares;
+            }
+        };
+        recent.listen(args, add, [&] { return modValue({}); });
+    }
 
     void restart() override {
         Measured old;
@@ -104,6 +131,7 @@ private:
     std::array<TruePeakDetector, 2> detectors;
     Measured pending;
     bool measuring = false;
+    SlidingSums<2> recent;  // For the modulation value.
 
     Mailbox<Measured> box;
     SumWindow<2> window;  // Message thread.

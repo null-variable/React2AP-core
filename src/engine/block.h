@@ -128,6 +128,9 @@ struct ProcessArgs {
     bool offline = false;  // Rendering, not playing: waiting for background work is fine.
     std::optional<double> beat = std::nullopt;  // The song position at the first sample. Empty while the host is stopped.
     double beatsPerSample = 0;
+    // Only for modulation sources that listen to audio, while something uses their value. For each
+    // segment that starts at a grid point, process puts the value from the signal before it here.
+    double* heard = nullptr;
 
     const OutputView& output() const { return outputs[0]; }
 };
@@ -168,6 +171,7 @@ public:
     // Only for modulation sources with a MIDI input: an event that counts from the next modValue call on.
     virtual void receive(const MidiEvent& /*event*/) {}
     // Only for modulation sources: the value at a grid point. Called once for each point, in order.
+    // Those that listen to audio give the value from everything they have heard.
     virtual double modValue(const ModPoint& /*point*/) { return 0; }
     // Whether a source only changes when one of its settings does.
     virtual bool holdsStill() const { return false; }

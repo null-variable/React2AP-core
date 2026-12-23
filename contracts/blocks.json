@@ -692,6 +692,21 @@
       "channels": "none",
       "modSource": "unipolar"
     },
+    "envelopeFollower": {
+      "versions": [1],
+      "ports": { "in": "audio", "sidechain": "audio", "out": "audio" },
+      "settings": {
+        "detector": { "kind": "choice", "options": ["peak", "rms"], "default": "peak", "accepts": ["const", "param"] },
+        "attack": { "kind": "float", "unit": "ms", "min": 0.1, "max": 500, "default": 10, "scale": { "kind": "log" }, "accepts": ["const", "param", "mod"] },
+        "release": { "kind": "float", "unit": "ms", "min": 1, "max": 5000, "default": 150, "scale": { "kind": "log" }, "accepts": ["const", "param", "mod"] },
+        "floor": { "kind": "float", "unit": "dB", "min": -96, "max": -6, "default": -48, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "ceiling": { "kind": "float", "unit": "dB", "min": -48, "max": 24, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "same",
+      "modSource": "unipolar"
+    },
     "stepSequencer": {
       "versions": [1],
       "ports": {  },
@@ -802,7 +817,8 @@
       },
       "latency": "none",
       "tail": "none",
-      "channels": "same"
+      "channels": "same",
+      "modSource": "unipolar"
     },
     "loudness": {
       "versions": [1],
@@ -835,7 +851,8 @@
       },
       "latency": "none",
       "tail": "none",
-      "channels": "same"
+      "channels": "same",
+      "modSource": "bipolar"
     }
   }
 }

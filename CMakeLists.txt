@@ -47,6 +47,7 @@ add_library(react2ap_engine STATIC
   src/blocks/delaySamples/delaySamples.cpp
   src/blocks/dynamicEq/dynamicEq.cpp
   src/blocks/envelope/envelope.cpp
+  src/blocks/envelopeFollower/envelopeFollower.cpp
   src/blocks/eq/eq.cpp
   src/blocks/feedback/feedback.cpp
   src/blocks/filter/filter.cpp

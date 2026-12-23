@@ -90,6 +90,7 @@ NodeGraph::NodeGraph(const Graph& wholeGraph, const Timeline& sharedTimeline)
     connect(graph.edges);
     sortNodes();
     linkSources({});
+    findLateNodes();
 }
 
 NodeGraph::NodeGraph(const Graph& wholeGraph, const Subgraph& subgraph, const Timeline& sharedTimeline)
@@ -135,7 +136,9 @@ void NodeGraph::buildNode(const Node& node) {
     n.block = createBlock(node.type, n.settings);
     if (spec.modSource != ModSource::none) {
         n.source = std::make_unique<SourceValues>();
-        n.source->used = n.alwaysNeeded;
+        n.source->used = std::any_of(graph.streams.begin(), graph.streams.end(), [&](const Stream& stream) {
+            return stream.node == node.id && stream.kind == StreamKind::modValue;
+        });
     }
 }
 
@@ -296,6 +299,22 @@ void NodeGraph::linkSources(Reach reach) {
     }
 }
 
+// Runs once it is known which sources are used. A subgraph runs after the sources around it, so only
+// sources of the same scope can make a node late.
+void NodeGraph::findLateNodes() {
+    std::vector<const SourceValues*> lateSources;
+    for (auto& n : nodes) {
+        n.late = n.isListening() || std::any_of(n.bindings.begin(), n.bindings.end(), [&](const Binding& binding) {
+            return std::any_of(binding.modulations.begin(), binding.modulations.end(), [&](const Modulation& m) {
+                return std::find(lateSources.begin(), lateSources.end(), m.source) != lateSources.end();
+            });
+        });
+        if (n.late && n.source) lateSources.push_back(n.source.get());
+        if (n.isListening()) n.alwaysNeeded = true;
+        if (n.subgraph) n.subgraph->findLateNodes();
+    }
+}
+
 // ---- Activation
 
 void NodeGraph::prepare(double rate, int frames, int channelCount, int delayOfLoop) {
@@ -340,17 +359,13 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
     n.needed = n.running = false;
     n.quietInput = n.quietOutput = 0;
     n.outputLatency = n.inputLatency;
-    if (n.source) {
+    if (n.source && n.inputs.empty()) {
         for (auto& binding : n.bindings) {
             binding.setting->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
             updateBinding(binding, 0);
         }
         n.block->prepare({.sampleRate = sampleRate, .maxFrames = maxFrames});
-        n.source->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
-        n.source->count = 0;
-        n.source->next = 0;
-        n.source->heard = 0;
-        updateSource(n, 0);
+        prepareSource(n);
         return;
     }
     if (!n.block) {
@@ -379,6 +394,7 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
     }
     const bool hasSidechain = n.inputs.size() > 1 && !n.inputs[1].sources.empty();
     n.block->prepare({sampleRate, maxFrames, n.inputs[0].channels, n.outputChannels, n.subgraph.get(), hasSidechain});
+    if (n.source) prepareSource(n);
     const int blockLatency = n.block->latencySamples();
     n.outputLatency += blockLatency;
     if (shortened) {
@@ -391,6 +407,16 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
         n.bypass.snap(wantsBypass(n));
         n.bypassDelay.prepare(blockLatency, n.inputs[0].channels, maxFrames);
     }
+}
+
+void NodeGraph::prepareSource(RuntimeNode& n) {
+    auto& source = *n.source;
+    source.points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
+    source.count = 0;
+    source.next = 0;
+    source.heard = 0;
+    source.listening = false;
+    updateSource(n, 0);
 }
 
 // Takes the delay of the loop off a delay inside it, so that a round trip lasts as long as the
@@ -443,10 +469,13 @@ RuntimeNode* NodeGraph::find(std::string_view id) {
 void NodeGraph::updateSettings(int start, int frames) {
     chunkStart = start;
     phase = (timeline.store.phase() * factor + start) % controlInterval;
-    for (auto& n : nodes) {
-        for (auto& binding : n.bindings) updateBinding(binding, frames);
-        if (n.source) updateSource(n, frames);
-    }
+    // What late nodes need up to the next grid point is known. The rest follows when they run.
+    for (auto& n : nodes) updateNode(n, n.late ? std::min(frames, 1) : frames);
+}
+
+void NodeGraph::updateNode(RuntimeNode& n, int frames) {
+    for (auto& binding : n.bindings) updateBinding(binding, frames);
+    if (n.source) updateSource(n, frames);
 }
 
 void NodeGraph::updateBinding(Binding& binding, int frames) {
@@ -498,6 +527,7 @@ double NodeGraph::parameterAt(size_t parameter, int position) const {
 void NodeGraph::updateSource(RuntimeNode& n, int frames) {
     auto& source = *n.source;
     if (!source.used) return;
+    if (n.isListening()) frames = std::min(frames, 1);  // listen() gives the points further on.
     const int from = timeline.store.phase() * factor + chunkStart;
     const int offset = from % controlInterval;
     const int64_t first = (timeline.position * factor + chunkStart) / controlInterval;

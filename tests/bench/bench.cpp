@@ -30,6 +30,7 @@ struct Entry {
     std::string subgraphs = "";
     std::string stream = "";  // The kind to subscribe to.
     std::string sources = "";  // Modulation source nodes.
+    bool listens = false;      // The source l hears the input.
 };
 
 std::string eqBands() {
@@ -65,6 +66,7 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     Document d;
     d.nodes = node("n", entry.type, entry.settings) + (entry.sources.empty() ? "" : ",") + entry.sources;
     d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
+    if (entry.listens) d.edges += "," + edge("input_main:out", "l:in");
     d.subgraphs = entry.subgraphs;
     d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
     if (!entry.stream.empty())
@@ -129,6 +131,9 @@ int main() {
          node("l", "random", R"("mode":{"const":"smooth"})")},
         {"gain, by an envelope", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "envelope")},
         {"gain, by a midiSource", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "midiSource")},
+        {"gain, by an envelopeFollower", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "envelopeFollower"), true},
+        {"gain, by a meter", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "meter"), true},
+        {"gain, by a correlation", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "correlation"), true},
         {"analyzer, idle", "analyzer", "", 0.01},
         {"analyzer, subscribed", "analyzer", "", 0.2, "", "spectrum"},
         {"meter, idle", "meter", "", 0.01},

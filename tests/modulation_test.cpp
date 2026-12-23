@@ -65,6 +65,13 @@ Document gainFromMidi(const std::string& type, const std::string& settings) {
     return d;
 }
 
+// The source hears the same input as the gain.
+Document gainFromAudio(const std::string& type, const std::string& settings) {
+    auto d = gainFrom(type, settings);
+    d.edges += "," + edge("input_main:out", "l:in");
+    return d;
+}
+
 MidiEvent midiAt(int time, int status, int first, int second = 0) {
     return {time, {static_cast<uint8_t>(status), static_cast<uint8_t>(first), static_cast<uint8_t>(second)}};
 }
@@ -324,6 +331,85 @@ TEST_CASE("resetting forgets the held notes") {
     CHECK(std::fabs(lfoValue(audio, 31) - 1) < 1e-4);
     engine->reset();
     CHECK(std::fabs(lfoValue(run(*engine, constant(512, 1, 1), 512), 31)) < 1e-4);
+}
+
+// A level of 0 dB lies in the middle of this range. Values come one grid point late.
+const std::string middleRange = R"("floor":{"const":-24},"ceiling":{"const":24})";
+
+TEST_CASE("envelopeFollower") {
+    const auto out = render(gainFromAudio("envelopeFollower", middleRange), constant(9600, 1, 0.1f));
+    checkValues(out, {{0, 0}, {1, 0}, {31, 0.5 * (1 - std::exp(-1))}, {61, 0.5 * (1 - std::exp(-2))}});
+
+    // The sidechain replaces the input once it is connected.
+    auto d = gainFrom("envelopeFollower", middleRange);
+    d.nodes += "," + node("quiet", "gain", R"("db":{"const":-12})");
+    d.edges += "," + edge("input_main:out", "l:in") + "," + edge("input_main:out", "quiet:in") + "," +
+               edge("quiet:out", "l:sidechain");
+    CHECK(std::fabs(lfoValue(render(d, constant(9600, 1, 1)), 590) - 0.25) < 1e-3);
+}
+
+TEST_CASE("meter and correlation as sources") {
+    // A tenth of the window is filled, so the mean square is -10 dB.
+    checkValues(render(gainFromAudio("meter", ""), constant(9600, 1, 0.1f)), {{1, 0}, {91, 5.0 / 6}});
+    checkValues(render(gainFromAudio("correlation", ""), constant(9600, 1, 1)), {{1, 0}, {2, 1}, {500, 1}});
+    checkValues(render(gainFromAudio("correlation", ""), constant(9600, 1, -1)), {{1, 0}, {2, -1}, {500, -1}});
+}
+
+TEST_CASE("the buffer size has no influence on sources that listen to audio") {
+    const auto input = noise(24000);
+    const auto check = [&](const Document& d) {
+        const auto whole = render(d, input);
+        CHECK(largestDifference(whole, input) > 0.01f);
+        for (const int size : {1, 16, 37, 1000}) {
+            CAPTURE(size);
+            CHECK(largestDifference(render(d, input, size), whole) < 1e-5f);
+        }
+    };
+    for (const std::string type : {"envelopeFollower", "meter", "correlation"}) {
+        CAPTURE(type);
+        check(gainFromAudio(type, ""));
+
+        // Another source and a subgraph that depend on the first one.
+        auto d = chain("oversample", R"("factor":{"const":"2"},"subgraph":{"const":"body"})");
+        d.nodes += "," + node("m", "macro", R"("value":)" + mod("l", "0.5", R"({"const":10})")) + "," + node("l", type);
+        d.edges += "," + edge("input_main:out", "l:in");
+        d.subgraphs = subgraph("body", node("g", "gain", R"("db":)" + mod("m", "0.2", R"({"const":-30})")),
+                               edge("sub_in:out", "g:in") + "," + edge("g:out", "sub_out:in"));
+        check(d);
+
+        // The source itself inside a subgraph.
+        d = chain("oversample", R"("factor":{"const":"2"},"subgraph":{"const":"body"})");
+        d.subgraphs = subgraph("body", node("g", "gain", R"("db":)" + mod("l", "0.2", R"({"const":-30})")) + "," + node("l", type),
+                               edge("sub_in:out", "g:in") + "," + edge("sub_in:out", "l:in") + "," + edge("g:out", "sub_out:in"));
+        check(d);
+    }
+}
+
+TEST_CASE("a bypassed source that listens to audio passes it on and gives 0") {
+    auto d = gainFrom("envelopeFollower", middleRange);
+    d.edges = edge("input_main:out", "l:in") + "," + edge("l:out", "n:in") + "," + edge("n:out", "output_main:in");
+    CHECK(std::fabs(lfoValue(render(d, constant(9600, 1, 1)), 590) - 0.5) < 1e-3);
+    d.nodes = replaceAll(d.nodes, R"("type":"envelopeFollower","version":1,"bypass":null)",
+                         R"("type":"envelopeFollower","version":1,"bypass":{"const":true})");
+    checkValues(render(d, constant(9600, 1, 1)), {{0, 0}, {31, 0}, {590, 0}});
+}
+
+TEST_CASE("resetting forgets the audio that was heard") {
+    for (const std::string type : {"envelopeFollower", "meter", "correlation"}) {
+        CAPTURE(type);
+        const auto engine = makeEngine(gainFromAudio(type, ""));
+        engine->activate(48000, 512);
+        const auto first = run(*engine, constant(5000, 1, 1), 512);
+        engine->reset();
+        CHECK(largestDifference(run(*engine, constant(5000, 1, 1), 512), first) == 0);
+    }
+}
+
+TEST_CASE("audio and modulation together must not form a loop") {
+    auto d = gainFrom("envelopeFollower", "");
+    d.edges += "," + edge("n:out", "l:in");
+    CHECK(codes(d) == "E_MOD_CYCLE");
+    CHECK(codes(gainFromAudio("envelopeFollower", "")) == "");
 }
 
 TEST_CASE("the buffer size has no influence on any free source") {

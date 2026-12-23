@@ -26,6 +26,11 @@ void NodeGraph::clear() {
         n.needed = n.running = false;
         n.quietInput = n.quietOutput = 0;
         for (auto& port : n.inputs) port.used = false;
+        if (n.isListening()) {
+            n.block->reset();
+            n.source->count = 0;
+            n.source->listening = false;
+        }
     }
 }
 
@@ -90,7 +95,7 @@ bool NodeGraph::hasMovingWholeNumbers() const {
 void NodeGraph::findNeededNodes(bool anyNeeded) {
     for (auto& n : nodes) {
         const bool wasNeeded = n.needed;
-        n.needed = n.alwaysNeeded && anyNeeded && !n.source;
+        n.needed = n.alwaysNeeded && anyNeeded && (!n.source || !n.inputs.empty());
         if (!wasNeeded) n.running = false;
         // A sleeping block has nothing to fade.
         if (n.block && !n.running && n.block->isSwitching()) n.block->reset();
@@ -121,6 +126,7 @@ bool NodeGraph::isSwitching() const {
 
 void NodeGraph::run(int frames) {
     for (auto& n : nodes) {
+        if (n.late) updateNode(n, frames);
         if (n.isInput()) continue;
         if (n.isMidiBus) {
             n.midi.clear();
@@ -163,6 +169,7 @@ void NodeGraph::processNode(RuntimeNode& n, int frames) {
     silenceOutputs(n);
     if (!n.needed) {
         n.running = false;
+        if (n.isListening()) listen(n, frames);
         return;
     }
     bool silent = true;
@@ -176,7 +183,9 @@ void NodeGraph::processNode(RuntimeNode& n, int frames) {
     }
 
     const bool bypassable = n.canBypass();
-    if (!bypassable || n.bypass.needsProcessing()) {
+    if (n.isListening()) {
+        listen(n, frames);
+    } else if (!bypassable || n.bypass.needsProcessing()) {
         runBlock(n, silent, frames);
     } else {
         n.running = false;
@@ -202,6 +211,34 @@ void NodeGraph::processNode(RuntimeNode& n, int frames) {
     n.bypass.advance(frames);
 }
 
+// Lets a source in use hear its input, silent or not, and takes its values at the grid points of the
+// chunk. The first two are known already. Never counts as running, which would keep the engine awake.
+void NodeGraph::listen(RuntimeNode& n, int frames) {
+    auto& source = *n.source;
+    const auto end = static_cast<size_t>((phase + frames + controlInterval - 1) / controlInterval + 1);
+    if (n.needed && !wantsBypass(n)) {
+        auto args = argsFor(n, frames);
+        args.heard = source.points.data() + 1;
+        n.block->process(args);
+        source.listening = true;
+    } else {
+        if (source.listening) n.block->reset();
+        source.listening = false;
+        n.block->sleep(true);
+        std::fill(source.points.begin() + 2, source.points.begin() + static_cast<std::ptrdiff_t>(std::max<size_t>(end, 2)), 0.0);
+    }
+    source.count = end;
+    source.next = source.first + static_cast<int64_t>(end);
+    source.latest.store(static_cast<float>(source.points[end - 1]), std::memory_order_relaxed);
+}
+
+ProcessArgs NodeGraph::argsFor(const RuntimeNode& n, int frames) const {
+    const double beatsPerSample = timeline.beatsPerSample / factor;
+    auto beat = timeline.beat;
+    if (beat) *beat += beatsPerSample * chunkStart;
+    return {n.views, n.outputViews, frames, phase, chunkStart, timeline.offline, beat, beatsPerSample};
+}
+
 void NodeGraph::runBlock(RuntimeNode& n, bool silent, int frames) {
     if (!silent) {
         if (!n.running) n.block->reset();
@@ -212,10 +249,7 @@ void NodeGraph::runBlock(RuntimeNode& n, bool silent, int frames) {
     }
     if (!n.running) return n.block->sleep(false);
 
-    const double beatsPerSample = timeline.beatsPerSample / factor;
-    auto beat = timeline.beat;
-    if (beat) *beat += beatsPerSample * chunkStart;
-    n.block->process({n.views, n.outputViews, frames, phase, chunkStart, timeline.offline, beat, beatsPerSample});
+    n.block->process(argsFor(n, frames));
     if (n.block->passesInput()) {
         if (silent) n.quietInput += frames;
         return;

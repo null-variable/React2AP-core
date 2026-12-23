@@ -20,6 +20,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"delaySamples", makeDelaySamples},
         {"dynamicEq", makeDynamicEq},
         {"envelope", makeEnvelope},
+        {"envelopeFollower", makeEnvelopeFollower},
         {"eq", makeEq},
         {"feedback", makeFeedback},
         {"filter", makeFilter},
