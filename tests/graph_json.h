@@ -42,17 +42,20 @@ inline std::string choiceParam(const std::string& id, const std::string& options
 struct Document {
     std::string parameters, nodes, edges, resources, subgraphs, streams, migrations;
     std::string version = "1.0";
+    bool hasKeys = false;  // Adds a MIDI input with the node input_keys.
 
     std::string json() const {
         const auto busNodes = node("input_main", "busIn", R"("bus":{"const":"main"})") + "," +
-                              node("output_main", "busOut", R"("bus":{"const":"main"})");
+                              node("output_main", "busOut", R"("bus":{"const":"main"})") +
+                              (hasKeys ? "," + node("input_keys", "busIn", R"("bus":{"const":"keys"})") : "");
+        const std::string keys = hasKeys ? R"(,{"id":"keys","direction":"in","kind":"midi","main":false})" : "";
         return R"({"irVersion":")" + version + R"(","plugin":{"id":"com.vendor.myfilter","name":"My Filter",
             "vendor":"Vendor","version":"1.0.0","kind":"effect","sdkVersion":"1.0.0","formats":{
             "clap":{"id":"com.vendor.myfilter"},"vst3":{"classId":"7B289353544C56E9BFDF9C160A2BDA5A"},
-            "au":{"type":"aufx","subtype":"Mfl1","manufacturer":"Vndr"}},
+            "au":{"type":")" + (hasKeys ? "aumf" : "aufx") + R"(","subtype":"Mfl1","manufacturer":"Vndr"}},
             "ui":{"width":640,"height":400,"resizable":true,"aspectRatio":null}},
             "buses":[{"id":"main","direction":"in","kind":"audio","channels":2,"main":true},
-            {"id":"main","direction":"out","kind":"audio","channels":2,"main":true}],
+            {"id":"main","direction":"out","kind":"audio","channels":2,"main":true})" + keys + R"(],
             "parameters":[)" + parameters + R"(],"graph":{"nodes":[)" + busNodes + (nodes.empty() ? "" : ",") + nodes +
                R"(],"edges":[)" + edges + R"(],"resources":[)" + resources + R"(]},"subgraphs":[)" + subgraphs +
                R"(],"streams":[)" + streams + R"(],"migrations":[)" + migrations + "]}";

@@ -150,6 +150,8 @@ struct Engine::Impl {
         const FlushDenormals flush;
         store.beginBuffer(data.events);
         timeline.offline = data.offline;
+        timeline.midi = data.midi;
+        timeline.bufferStart = timeline.position;
         bool idle = true;
         for (int offset = 0; offset < data.frames;) {
             const int frames = beginChunk(offset, data);
@@ -160,6 +162,7 @@ struct Engine::Impl {
             offset += frames;
             timeline.position += frames;
         }
+        timeline.midi = {};  // Only lasts as long as the call.
         store.endBuffer();
         updateTail();
         return idle;

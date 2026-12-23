@@ -35,6 +35,7 @@ void NodeGraph::restartSources() {
             n.block->reset();
             n.source->count = 0;
             n.source->next = 0;
+            n.source->heard = 0;
         }
         if (n.subgraph) n.subgraph->restartSources();
     }

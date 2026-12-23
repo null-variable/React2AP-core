@@ -127,6 +127,8 @@ int main() {
          node("l", "stepSequencer", R"("step1":{"const":100},"glide":{"const":50})")},
         {"gain, moved by random", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "",
          node("l", "random", R"("mode":{"const":"smooth"})")},
+        {"gain, by an envelope", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "envelope")},
+        {"gain, by a midiSource", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "midiSource")},
         {"analyzer, idle", "analyzer", "", 0.01},
         {"analyzer, subscribed", "analyzer", "", 0.2, "", "spectrum"},
         {"meter, idle", "meter", "", 0.01},

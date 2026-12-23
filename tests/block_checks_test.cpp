@@ -54,7 +54,7 @@ std::vector<const BlockSpec*> testedBlocks() {
     std::vector<const BlockSpec*> blocks;
     for (const auto& block : blockCatalog())
         // Modulation sources make no sound. modulation_test.cpp checks them.
-        if (block.name != "busIn" && block.name != "busOut" && !block.ports.empty()) blocks.push_back(&block);
+        if (block.name != "busIn" && block.name != "busOut" && block.modSource == ModSource::none) blocks.push_back(&block);
     return blocks;
 }
 

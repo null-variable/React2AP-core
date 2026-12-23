@@ -117,6 +117,11 @@ BlockSpec source(std::string name, ModSource range, std::vector<SettingSpec> set
     return b;
 }
 
+BlockSpec withMidiInput(BlockSpec b) {
+    b.ports.push_back(input("midiIn", PortKind::midi));
+    return b;
+}
+
 BlockSpec stepSequencer() {
     constexpr int maxSteps = 32;
     std::vector<SettingSpec> settings{integer("steps", "", 1, maxSteps, 16, C)};
@@ -385,11 +390,20 @@ std::vector<BlockSpec> makeCatalog() {
                {choice("shape", {"sine", "triangle", "sawUp", "sawDown", "square"}, "sine"),
                 logNumber("rate", "Hz", 0.01, 40, 1, CPBM), number("phase", "", 0, 360, 0, CPM),
                 number("pulseWidth", "%", 1, 99, 50, CPM), toggle("sync", true)}),
+        withMidiInput(source("envelope", ModSource::unipolar,
+                             {number("delay", "ms", 0, 5000, 0, CPBM), logNumber("attack", "ms", 0.1, 10000, 5, CPBM),
+                              number("hold", "ms", 0, 5000, 0, CPBM), logNumber("decay", "ms", 1, 20000, 200, CPBM),
+                              number("sustain", "%", 0, 100, 70, CPM), logNumber("release", "ms", 1, 20000, 300, CPBM),
+                              number("curve", "%", -100, 100, 50, CP), toggle("retrigger", true)})),
         stepSequencer(),
         source("random", ModSource::bipolar,
                {choice("mode", {"hold", "smooth"}, "hold"), logNumber("rate", "Hz", 0.01, 50, 2, CPBM),
                 integer("seed", "", 0, 65535, 0, C)}),
         source("macro", ModSource::unipolar, {number("value", "%", 0, 100, 0, CPM)}),
+        withMidiInput(source("midiSource", ModSource::unipolar,
+                             {choice("source", {"velocity", "note", "gate", "cc", "aftertouch", "pitchBend"}, "velocity", C),
+                              integer("controller", "", 0, 127, 1, CP), integer("channel", "", 0, 16, 0, CP),
+                              number("smoothing", "ms", 0, 500, 5, CP)})),
 
         // K. Analysis
         block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),

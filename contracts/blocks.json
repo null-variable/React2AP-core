@@ -674,6 +674,24 @@
       "channels": "none",
       "modSource": "bipolar"
     },
+    "envelope": {
+      "versions": [1],
+      "ports": { "midiIn": "midi" },
+      "settings": {
+        "delay": { "kind": "float", "unit": "ms", "min": 0, "max": 5000, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "beats", "mod"] },
+        "attack": { "kind": "float", "unit": "ms", "min": 0.1, "max": 10000, "default": 5, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "hold": { "kind": "float", "unit": "ms", "min": 0, "max": 5000, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "beats", "mod"] },
+        "decay": { "kind": "float", "unit": "ms", "min": 1, "max": 20000, "default": 200, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "sustain": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 70, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "release": { "kind": "float", "unit": "ms", "min": 1, "max": 20000, "default": 300, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "curve": { "kind": "float", "unit": "%", "min": -100, "max": 100, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "retrigger": { "kind": "bool", "default": true, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none",
+      "modSource": "unipolar"
+    },
     "stepSequencer": {
       "versions": [1],
       "ports": {  },
@@ -740,6 +758,20 @@
       "ports": {  },
       "settings": {
         "value": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none",
+      "modSource": "unipolar"
+    },
+    "midiSource": {
+      "versions": [1],
+      "ports": { "midiIn": "midi" },
+      "settings": {
+        "source": { "kind": "choice", "options": ["velocity", "note", "gate", "cc", "aftertouch", "pitchBend"], "default": "velocity", "accepts": ["const"] },
+        "controller": { "kind": "int", "unit": null, "min": 0, "max": 127, "default": 1, "accepts": ["const", "param"] },
+        "channel": { "kind": "int", "unit": null, "min": 0, "max": 16, "default": 0, "accepts": ["const", "param"] },
+        "smoothing": { "kind": "float", "unit": "ms", "min": 0, "max": 500, "default": 5, "scale": { "kind": "linear" }, "accepts": ["const", "param"] }
       },
       "latency": "none",
       "tail": "none",

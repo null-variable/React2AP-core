@@ -349,6 +349,7 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
         n.source->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
         n.source->count = 0;
         n.source->next = 0;
+        n.source->heard = 0;
         updateSource(n, 0);
         return;
     }
@@ -524,13 +525,35 @@ void NodeGraph::updateSource(RuntimeNode& n, int frames) {
                        .interval = controlInterval / sampleRate};
         if (timeline.beat)
             point.beat = *timeline.beat + timeline.beatsPerSample / factor * (chunkStart - offset + index * controlInterval);
+        // In the smallest buffers this point is computed right at the one before it, so later events
+        // have to wait in all of them.
+        sendMidi(n, (number - 1) * controlInterval + 1);
         const double value = n.block->modValue(point);
         source.points[source.count] = bypassed ? 0 : value;
         source.next = number + 1;
     }
+    sendMidi(n, timeline.position + frames);
     source.moving = !n.block->holdsStill();
     for (size_t i = 1; i < wanted; ++i) source.moving = source.moving || source.points[i] != source.points[0];
     source.latest.store(static_cast<float>(source.points[wanted - 1]), std::memory_order_relaxed);
+}
+
+// Hands over the events before `end`, a position in samples of the host. Only the top-level graph has
+// MIDI buses.
+void NodeGraph::sendMidi(RuntimeNode& n, int64_t end) const {
+    auto& heard = n.source->heard;
+    if (n.midiSources.empty() || end <= heard) return;
+    const auto isBefore = [&](const MidiEvent& event, int64_t position) {
+        return timeline.bufferStart + event.time < position;
+    };
+    auto event = std::lower_bound(timeline.midi.begin(), timeline.midi.end(), heard, isBefore);
+    for (; event != timeline.midi.end() && isBefore(*event, end); ++event) {
+        const bool isMeant = std::any_of(n.midiSources.begin(), n.midiSources.end(), [&](size_t source) {
+            return nodes[source].isMidiBus && nodes[source].bus == event->bus;
+        });
+        if (isMeant) n.block->receive(*event);
+    }
+    heard = end;
 }
 
 bool NodeGraph::wantsBypass(const RuntimeNode& n) const {

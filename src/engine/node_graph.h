@@ -31,6 +31,8 @@ struct Timeline {
     std::optional<double> beat = std::nullopt;  // The song position at the start of the chunk.
     double beatsPerSample = 0;    // At the host's sample rate.
     int64_t position = 0;         // Samples of the host from the start of the grid to the chunk.
+    std::span<const MidiEvent> midi = {};  // Of the host's whole buffer, in time order.
+    int64_t bufferStart = 0;      // The position at which that buffer starts.
 };
 
 // The values of a modulation source at the grid points around the chunk.
@@ -39,6 +41,7 @@ struct SourceValues {
     size_t count = 0;
     int64_t first = 0;    // The number of the first point, counted from the start of the grid.
     int64_t next = 0;     // The number of the point after the last one computed. 0 before any.
+    int64_t heard = 0;    // The position up to which the source got its MIDI.
     int start = 0;        // Where the first point lies, in samples of the source's scope from the store's first point.
     int factor = 1;       // Of the source's scope.
     bool moving = false;  // Within the chunk.
@@ -195,6 +198,7 @@ private:
     bool shortenDelay(RuntimeNode& n);
     void updateBinding(Binding& binding, int frames);
     void updateSource(RuntimeNode& n, int frames);
+    void sendMidi(RuntimeNode& n, int64_t end) const;
     double parameterAt(size_t parameter, int position) const;
     bool wantsBypass(const RuntimeNode& n) const;
     void silenceOutputs(RuntimeNode& n) const;

@@ -58,6 +58,48 @@ Stereo playFrom(const Document& d, std::optional<double> beat) {
     return audio;
 }
 
+Document gainFromMidi(const std::string& type, const std::string& settings) {
+    auto d = gainFrom(type, settings);
+    d.hasKeys = true;
+    d.edges += "," + edge("input_keys:midiOut", "l:midiIn");
+    return d;
+}
+
+MidiEvent midiAt(int time, int status, int first, int second = 0) {
+    return {time, {static_cast<uint8_t>(status), static_cast<uint8_t>(first), static_cast<uint8_t>(second)}};
+}
+
+// The events are in time order.
+Stereo playMidi(const Document& d, const std::vector<MidiEvent>& events, int bufferSize = 512, int length = 9600) {
+    const auto engine = makeEngine(d);
+    engine->activate(48000, bufferSize);
+    auto audio = constant(length, 1, 1);
+    allocations = 0;
+    for (int start = 0; start < length; start += bufferSize) {
+        const int frames = std::min(bufferSize, length - start);
+        std::vector<MidiEvent> now;
+        for (auto event : events) {
+            if (event.time < start || event.time >= start + frames) continue;
+            event.time -= start;
+            now.push_back(event);
+        }
+        const HostInput input{{audio[0].data() + start, audio[1].data() + start}};
+        const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
+        countAllocations = true;
+        engine->process({{&input, 1}, {&output, 1}, {}, frames, 120, true, std::nullopt, now});
+        countAllocations = false;
+    }
+    CHECK(allocations == 0);
+    return audio;
+}
+
+void checkValues(const Stereo& out, const std::vector<std::pair<size_t, double>>& expected) {
+    for (const auto& [point, value] : expected) {
+        CAPTURE(point);
+        CHECK(std::fabs(lfoValue(out, point) - value) < 1e-4);
+    }
+}
+
 std::string codes(const Document& d) {
     const auto result = parseGraph(d.json());
     std::set<std::string> unique;
@@ -194,6 +236,94 @@ TEST_CASE("random") {
     CHECK(highest > 0.5);
     CHECK(largestDifference(play(""), held) == 0);
     CHECK(largestDifference(play(R"(,"seed":{"const":1})"), held) > 0.01f);
+}
+
+TEST_CASE("envelope") {
+    // 10 ms last 30 grid points.
+    const std::string times =
+        R"("attack":{"const":10},"hold":{"const":10},"decay":{"const":10},"sustain":{"const":50},"release":{"const":10})";
+    const auto straight = times + R"(,"curve":{"const":0})";
+    const auto on = midiAt(0, 0x90, 60, 100);
+    const auto off = midiAt(150 * 16, 0x80, 60);
+
+    SUBCASE("stages") {
+        checkValues(playMidi(gainFromMidi("envelope", straight), {on, off}),
+                    {{0, 0}, {15, 0.5}, {30, 1}, {60, 1}, {75, 0.75}, {90, 0.5}, {150, 0.5}, {165, 0.25}, {180, 0}, {300, 0}});
+        checkValues(playMidi(gainFromMidi("envelope", straight + R"(,"delay":{"const":10})"), {on}),
+                    {{30, 0}, {45, 0.5}, {60, 1}, {120, 0.5}});
+    }
+    SUBCASE("an event between two grid points counts from the second") {
+        checkValues(playMidi(gainFromMidi("envelope", straight), {midiAt(5, 0x90, 60, 100)}), {{1, 0}, {16, 0.5}, {31, 1}});
+    }
+    SUBCASE("curve") {
+        const double half = (1 - std::exp(-2)) / (1 - std::exp(-4));
+        checkValues(playMidi(gainFromMidi("envelope", times), {on, off}), {{15, half}, {75, 1 - half / 2}, {165, (1 - half) / 2}});
+        checkValues(playMidi(gainFromMidi("envelope", times + R"(,"curve":{"const":-50})"), {on}), {{15, 1 - half}, {30, 1}});
+    }
+    SUBCASE("stages shorter than the grid") {
+        const auto quick = R"("attack":{"const":0.1},"decay":{"const":1},"sustain":{"const":50},"curve":{"const":0})";
+        // One grid point is a third of a millisecond.
+        checkValues(playMidi(gainFromMidi("envelope", quick), {on}), {{0, 0}, {1, 1 - 0.5 * (1.0 / 3 - 0.1)}, {4, 0.5}});
+    }
+    SUBCASE("several notes") {
+        const std::vector<MidiEvent> notes{on, midiAt(120 * 16, 0x90, 64, 100), off, midiAt(240 * 16, 0x90, 64, 0)};
+        checkValues(playMidi(gainFromMidi("envelope", straight), notes),
+                    {{120, 0.5}, {135, 0.75}, {150, 1}, {240, 0.5}, {255, 0.25}, {270, 0}});
+        checkValues(playMidi(gainFromMidi("envelope", straight + R"(,"retrigger":{"const":false})"), notes),
+                    {{135, 0.5}, {165, 0.5}, {240, 0.5}, {255, 0.25}});
+        // All notes off.
+        checkValues(playMidi(gainFromMidi("envelope", straight), {on, midiAt(150 * 16, 0xB0, 123)}), {{165, 0.25}, {180, 0}});
+    }
+}
+
+TEST_CASE("midiSource") {
+    const auto play = [](const std::string& source, const std::vector<MidiEvent>& events, const std::string& more = "") {
+        return playMidi(gainFromMidi("midiSource", R"("source":{"const":")" + source + R"("},"smoothing":{"const":0})" + more), events);
+    };
+    const std::vector<MidiEvent> notes{midiAt(160, 0x90, 60, 127), midiAt(320, 0x91, 127, 64), midiAt(480, 0x80, 60),
+                                       midiAt(640, 0x81, 127)};
+    checkValues(play("velocity", notes), {{10, 0}, {11, 1}, {21, 64 / 127.0}, {100, 64 / 127.0}});
+    checkValues(play("note", notes), {{10, 0}, {11, 60 / 127.0}, {21, 1}, {100, 1}});
+    checkValues(play("gate", notes), {{10, 0}, {11, 1}, {31, 1}, {40, 1}, {41, 0}});
+    checkValues(play("gate", notes, R"(,"channel":{"const":1})"), {{11, 1}, {30, 1}, {31, 0}});
+    checkValues(play("velocity", notes, R"(,"channel":{"const":2})"), {{11, 0}, {21, 64 / 127.0}});
+    checkValues(play("cc", {midiAt(0, 0xB0, 1, 127), midiAt(160, 0xB0, 2, 0), midiAt(320, 0xB0, 1, 0)}),
+                {{0, 0}, {1, 1}, {11, 1}, {21, 0}});
+    checkValues(play("cc", {midiAt(0, 0xB0, 74, 127)}, R"(,"controller":{"const":74})"), {{1, 1}});
+    checkValues(play("aftertouch", {midiAt(0, 0xD0, 127)}), {{0, 0}, {1, 1}});
+    checkValues(play("pitchBend", {midiAt(160, 0xE0, 127, 127), midiAt(320, 0xE0, 0, 0), midiAt(480, 0xE0, 0, 64)}),
+                {{0, 0.5}, {10, 0.5}, {11, 1}, {21, 0}, {31, 0.5}});
+
+    const auto smooth = playMidi(gainFromMidi("midiSource", R"("smoothing":{"const":10})"), {midiAt(0, 0x90, 60, 127)});
+    checkValues(smooth, {{0, 0}, {30, 1 - std::exp(-1)}, {60, 1 - std::exp(-2)}});
+}
+
+TEST_CASE("the buffer size has no influence on sources that listen to MIDI") {
+    const std::vector<MidiEvent> events{midiAt(0, 0x90, 60, 90),   midiAt(16, 0x90, 64, 30),   midiAt(1001, 0x80, 60),
+                                        midiAt(1003, 0x80, 64),    midiAt(1007, 0x90, 70, 120), midiAt(2047, 0x80, 70),
+                                        midiAt(2048, 0x90, 50, 1), midiAt(5555, 0x80, 50)};
+    for (const std::string type : {"envelope", "midiSource"}) {
+        CAPTURE(type);
+        const auto d = gainFromMidi(type, "");
+        const auto whole = playMidi(d, events, 9600);
+        for (const int size : {1, 16, 37, 512}) {
+            CAPTURE(size);
+            CHECK(largestDifference(playMidi(d, events, size), whole) < 1e-5f);
+        }
+    }
+}
+
+TEST_CASE("resetting forgets the held notes") {
+    const auto engine = makeEngine(gainFromMidi("midiSource", R"("source":{"const":"gate"},"smoothing":{"const":0})"));
+    engine->activate(48000, 512);
+    auto audio = constant(512, 1, 1);
+    const HostInput input{{audio[0].data(), audio[1].data()}};
+    const HostOutput output{{audio[0].data(), audio[1].data()}};
+    const std::vector<MidiEvent> events{midiAt(0, 0x90, 60, 100)};
+    engine->process({{&input, 1}, {&output, 1}, {}, 512, 120, true, std::nullopt, events});
+    CHECK(std::fabs(lfoValue(audio, 31) - 1) < 1e-4);
+    engine->reset();
+    CHECK(std::fabs(lfoValue(run(*engine, constant(512, 1, 1), 512), 31)) < 1e-4);
 }
 
 TEST_CASE("the buffer size has no influence on any free source") {

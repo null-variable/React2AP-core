@@ -165,6 +165,8 @@ public:
     virtual bool passesInput() const { return false; }
     // Takes the place of process while the engine skips the block, because of silence or a bypass.
     virtual void sleep(bool /*bypassed*/) {}
+    // Only for modulation sources with a MIDI input: an event that counts from the next modValue call on.
+    virtual void receive(const MidiEvent& /*event*/) {}
     // Only for modulation sources: the value at a grid point. Called once for each point, in order.
     virtual double modValue(const ModPoint& /*point*/) { return 0; }
     // Whether a source only changes when one of its settings does.
