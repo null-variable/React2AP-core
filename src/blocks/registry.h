@@ -13,6 +13,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
 
 std::unique_ptr<Block> makeAllpass(const Settings& settings);
 std::unique_ptr<Block> makeAnalyzer(const Settings& settings);
+std::unique_ptr<Block> makeChorus(const Settings& settings);
 std::unique_ptr<Block> makeComb(const Settings& settings);
 std::unique_ptr<Block> makeBitcrusher(const Settings& settings);
 std::unique_ptr<Block> makeCompressor(const Settings& settings);
@@ -28,6 +29,7 @@ std::unique_ptr<Block> makeEnvelopeFollower(const Settings& settings);
 std::unique_ptr<Block> makeEq(const Settings& settings);
 std::unique_ptr<Block> makeFeedback(const Settings& settings);
 std::unique_ptr<Block> makeFilter(const Settings& settings);
+std::unique_ptr<Block> makeFlanger(const Settings& settings);
 std::unique_ptr<Block> makeFormantFilter(const Settings& settings);
 std::unique_ptr<Block> makeGain(const Settings& settings);
 std::unique_ptr<Block> makeGate(const Settings& settings);
@@ -49,6 +51,8 @@ std::unique_ptr<Block> makeSelect(const Settings& settings);
 std::unique_ptr<Block> makeStepSequencer(const Settings& settings);
 std::unique_ptr<Block> makeStereo(const Settings& settings);
 std::unique_ptr<Block> makeTransient(const Settings& settings);
+std::unique_ptr<Block> makeTremolo(const Settings& settings);
+std::unique_ptr<Block> makeVibrato(const Settings& settings);
 std::unique_ptr<Block> makeWaveshaper(const Settings& settings);
 
 }  // namespace react2ap

@@ -36,6 +36,7 @@ add_library(react2ap_engine STATIC
   src/blocks/registry.cpp
   src/blocks/allpass/allpass.cpp
   src/blocks/analyzer/analyzer.cpp
+  src/blocks/chorus/chorus.cpp
   src/blocks/comb/comb.cpp
   src/blocks/bitcrusher/bitcrusher.cpp
   src/blocks/compressor/compressor.cpp
@@ -51,6 +52,7 @@ add_library(react2ap_engine STATIC
   src/blocks/eq/eq.cpp
   src/blocks/feedback/feedback.cpp
   src/blocks/filter/filter.cpp
+  src/blocks/flanger/flanger.cpp
   src/blocks/formantFilter/formantFilter.cpp
   src/blocks/gain/gain.cpp
   src/blocks/gate/gate.cpp
@@ -72,6 +74,8 @@ add_library(react2ap_engine STATIC
   src/blocks/stepSequencer/stepSequencer.cpp
   src/blocks/stereo/stereo.cpp
   src/blocks/transient/transient.cpp
+  src/blocks/tremolo/tremolo.cpp
+  src/blocks/vibrato/vibrato.cpp
   src/blocks/waveshaper/waveshaper.cpp
   src/dsp/fft.cpp
   src/engine/catalog.cpp

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,20 @@ inline float largestStep(const Channel& channel) {
     float largest = 0;
     for (size_t i = 1; i < channel.size(); ++i) largest = std::max(largest, std::fabs(channel[i] - channel[i - 1]));
     return largest;
+}
+
+// Plays 9600 samples at 120 BPM, where a quarter note lasts 24000. Without a beat the host is stopped.
+inline Stereo playFrom(const Document& d, std::optional<double> beat) {
+    const auto engine = makeEngine(d);
+    engine->activate(48000, 480);
+    auto audio = constant(9600, 1, 1);
+    for (int start = 0; start < 9600; start += 480) {
+        const HostInput input{{audio[0].data() + start, audio[1].data() + start}};
+        const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
+        engine->process({{&input, 1}, {&output, 1}, {}, 480, 120, true, beat});
+        if (beat) *beat += 480 / 24000.0;
+    }
+    return audio;
 }
 
 inline Document chain(const std::string& type, const std::string& settings, const std::string& parameters = "") {

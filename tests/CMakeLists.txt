@@ -31,6 +31,7 @@ add_executable(react2ap_tests
   handoff_test.cpp
   impulse_test.cpp
   json_test.cpp
+  modulation_effects_test.cpp
   modulation_test.cpp
   parameter_text_test.cpp
   partitioned_convolver_test.cpp

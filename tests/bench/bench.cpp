@@ -118,6 +118,10 @@ int main() {
         {"limiter, true peak", "limiter", R"("ceiling":{"const":-6},"truePeak":{"const":true})", 0.8},
         {"dynamicEq, 4 bands", "dynamicEq", dynamicBands(), 1},
         {"delay", "delay", "", 0.3},
+        {"chorus, 4 voices", "chorus", R"("voices":{"const":4})", 0.5},
+        {"flanger", "flanger", "", 0.3},
+        {"tremolo", "tremolo", "", 0.1},
+        {"vibrato", "vibrato", "", 0.3},
         {"reverb, hall", "reverb", "", 2},
         {"reverb, spring", "reverb", R"("algorithm":{"const":"spring"})", 2},
         // Runs faster than real time, so this includes waiting for the pool threads.

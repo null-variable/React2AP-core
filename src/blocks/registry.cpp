@@ -9,6 +9,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
     static constexpr std::pair<std::string_view, Make> makers[] = {
         {"allpass", makeAllpass},
         {"analyzer", makeAnalyzer},
+        {"chorus", makeChorus},
         {"comb", makeComb},
         {"bitcrusher", makeBitcrusher},
         {"compressor", makeCompressor},
@@ -24,6 +25,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"eq", makeEq},
         {"feedback", makeFeedback},
         {"filter", makeFilter},
+        {"flanger", makeFlanger},
         {"formantFilter", makeFormantFilter},
         {"gain", makeGain},
         {"gate", makeGate},
@@ -45,6 +47,8 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"stepSequencer", makeStepSequencer},
         {"stereo", makeStereo},
         {"transient", makeTransient},
+        {"tremolo", makeTremolo},
+        {"vibrato", makeVibrato},
         {"waveshaper", makeWaveshaper},
     };
     for (const auto& [name, make] : makers)

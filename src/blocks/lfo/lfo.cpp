@@ -1,13 +1,9 @@
-#include <cmath>
-#include <numbers>
-
 #include "blocks/rate_clock.h"
 #include "blocks/registry.h"
+#include "dsp/waves.h"
 
 namespace react2ap {
 namespace {
-
-double fraction(double x) { return x - std::floor(x); }
 
 class Lfo final : public Block {
 public:
@@ -22,8 +18,8 @@ public:
     double modValue(const ModPoint& point) override {
         const double x = fraction(clock.advance(point) + phase.segmentStart(point.index) / 360);
         switch (static_cast<int>(shape.value())) {
-            case 0: return std::sin(2 * std::numbers::pi * x);
-            case 1: return x < 0.25 ? 4 * x : x < 0.75 ? 2 - 4 * x : 4 * x - 4;
+            case 0: return sineWave(x);
+            case 1: return triangleWave(x);
             case 2: return 2 * x - 1;
             case 3: return 1 - 2 * x;
             default: return x < pulseWidth.segmentStart(point.index) / 100 ? 1 : -1;

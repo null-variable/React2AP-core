@@ -348,8 +348,8 @@ TEST_CASE("the reported latency of every block is the measured one") {
             if (block->latency == LatencyKind::none) CHECK(latency == 0);
             const auto out = run(*engine, impulse(latency + 4800), 512);
             if (latency == 0) {
-                // These two delay the sound on purpose, without reporting it.
-                const int wanted = block->name == "feedback" ? 480 : block->name == "delaySamples" ? 100 : 0;
+                // These delay the sound on purpose, without reporting it.
+                const int wanted = block->name == "feedback" ? 480 : block->name == "delaySamples" ? 100 : block->name == "vibrato" ? 21 : 0;
                 const auto start = std::find_if(out[0].begin(), out[0].end(), [](float x) { return std::fabs(x) > 1e-6f; });
                 CHECK(start - out[0].begin() == wanted);
                 continue;

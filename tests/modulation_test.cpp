@@ -44,20 +44,6 @@ Document gainFromLfo(const std::string& settings) { return gainFrom("lfo", setti
 // The value of the source at a grid point.
 double lfoValue(const Stereo& out, size_t point) { return (decibels(out[0][point * 16]) + 48) / 36; }
 
-// Plays 9600 samples at 120 BPM, where a quarter note lasts 24000. Without a beat the host is stopped.
-Stereo playFrom(const Document& d, std::optional<double> beat) {
-    const auto engine = makeEngine(d);
-    engine->activate(48000, 480);
-    auto audio = constant(9600, 1, 1);
-    for (int start = 0; start < 9600; start += 480) {
-        const HostInput input{{audio[0].data() + start, audio[1].data() + start}};
-        const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
-        engine->process({{&input, 1}, {&output, 1}, {}, 480, 120, true, beat});
-        if (beat) *beat += 480 / 24000.0;
-    }
-    return audio;
-}
-
 Document gainFromMidi(const std::string& type, const std::string& settings) {
     auto d = gainFrom(type, settings);
     d.hasKeys = true;
