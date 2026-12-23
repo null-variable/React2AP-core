@@ -70,6 +70,7 @@ CPMAddPackage(
   NAME pffft
   GIT_REPOSITORY https://github.com/marton78/pffft.git
   GIT_TAG c136dfb36314058c8e2fcbca5cd5a113b083ea26
+  GIT_CONFIG submodule.active=none  # Only its benchmarks need them. CPM drops an empty GIT_SUBMODULES.
   EXCLUDE_FROM_ALL YES
   SYSTEM YES
   OPTIONS "PFFFT_USE_TYPE_DOUBLE OFF" "INSTALL_PFFFT OFF" "PFFFT_BUILD_TESTS OFF" "PFFFT_BUILD_BENCHMARKS OFF"
