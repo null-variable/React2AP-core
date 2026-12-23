@@ -35,6 +35,10 @@ struct ProcessData {
     double tempo = 120;
     bool offline = false;  // The host is rendering, not playing in real time.
     std::optional<double> beat = std::nullopt;  // The song position in quarter notes. Empty while stopped.
+    std::span<const MidiEvent> midi = {};  // In time order, at most maxMidiEvents.
+    // Gets what the MIDI output buses send, in time order. Has to have room for
+    // Engine::midiOutputCapacity() events, because it does not grow.
+    std::vector<MidiEvent>* midiOutput = nullptr;
 };
 
 class Engine {
@@ -65,6 +69,9 @@ public:
     void reset();
     // Audio thread. Returns true when the host may stop calling until there is input again.
     bool process(const ProcessData& data);
+
+    // The most events one process call can send.
+    size_t midiOutputCapacity() const;
 
     // Fixed between activations.
     int latencySamples() const;

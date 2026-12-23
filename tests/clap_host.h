@@ -138,13 +138,24 @@ public:
                 e.value = changes[next].value;
                 events.push_back(e);
             }
-            const clap_input_events_t in{&events,
+            std::vector<clap_event_midi_t> notes;
+            for (auto note : midiIn) {
+                if (note.header.time < start || note.header.time >= start + frames) continue;
+                note.header.time -= start;
+                notes.push_back(note);
+            }
+            std::vector<const clap_event_header_t*> headers;
+            for (const auto& e : events) headers.push_back(&e.header);
+            for (const auto& e : notes) headers.push_back(&e.header);
+            std::stable_sort(headers.begin(), headers.end(), [](const auto* a, const auto* b) { return a->time < b->time; });
+            const clap_input_events_t in{&headers,
                                          [](const clap_input_events_t* list) {
-                                             return static_cast<uint32_t>(static_cast<const decltype(events)*>(list->ctx)->size());
+                                             return static_cast<uint32_t>(static_cast<const decltype(headers)*>(list->ctx)->size());
                                          },
                                          [](const clap_input_events_t* list, uint32_t i) {
-                                             return &(*static_cast<const decltype(events)*>(list->ctx))[i].header;
+                                             return (*static_cast<const decltype(headers)*>(list->ctx))[i];
                                          }};
+            bufferStart = start;
             const auto taken = outputEvents();
             float* inputs[] = {left.data() + start, right.data() + start};
             float* outputs[] = {out.data() + start, other.data() + start};
@@ -204,6 +215,7 @@ public:
     std::function<bool(uint32_t width, uint32_t height)> resize;  // Refuses while empty.
     fs::path folder;  // The plugin's bundle.
     const clap_event_transport_t* transport = nullptr;  // For every buffer.
+    std::vector<clap_event_midi_t> midiIn, midiOut;     // Timed from the start of a run.
 
 private:
     clap_output_events_t outputEvents() {
@@ -215,6 +227,9 @@ private:
                         const auto& event = *reinterpret_cast<const clap_event_param_value_t*>(header);
                         me.sentEvents.emplace_back(header->type, event.param_id);
                         me.sentValues.push_back(event.value);
+                    } else if (header->type == CLAP_EVENT_MIDI) {
+                        me.midiOut.push_back(*reinterpret_cast<const clap_event_midi_t*>(header));
+                        me.midiOut.back().header.time += me.bufferStart;
                     } else {
                         const auto& event = *reinterpret_cast<const clap_event_param_gesture_t*>(header);
                         me.sentEvents.emplace_back(header->type, event.param_id);
@@ -227,7 +242,12 @@ private:
     const clap_plugin_entry_t* entry = nullptr;
     clap_host_t host{};
     bool active = false;
+    uint32_t bufferStart = 0;
 };
+
+inline clap_event_midi_t midiEvent(uint32_t time, uint8_t status, uint8_t data1, uint8_t data2) {
+    return {{sizeof(clap_event_midi_t), time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0}, 0, {status, data1, data2}};
+}
 
 // A gain with the parameters level, bypass and mode.
 inline Document leveled() {
@@ -238,6 +258,22 @@ inline Document leveled() {
     d.nodes = node("g", "gain", R"("db":{"param":"level"})");
     d.edges = edge("input_main:out", "g:in") + "," + edge("g:out", "output_main:in");
     return d;
+}
+
+// Also passes MIDI from the bus "keys" to the bus "keys".
+inline std::string midiThrough(Document d = leveled()) {
+    d.nodes += R"(,{"id":"input_keys","type":"busIn","version":1,"bypass":null,"settings":{"bus":{"const":"keys"}}})"
+               R"(,{"id":"output_keys","type":"busOut","version":1,"bypass":null,"settings":{"bus":{"const":"keys"}}})";
+    d.edges += "," + edge("input_keys:midiOut", "output_keys:midiIn");
+    const auto json = replaceAll(d.json(), "aufx", "aumf");
+    return replaceAll(json, R"("buses":[)", R"("buses":[{"id":"keys","direction":"in","kind":"midi","main":false},)"
+                                               R"({"id":"keys","direction":"out","kind":"midi","main":false},)");
+}
+
+inline std::vector<std::pair<uint32_t, int>> timesAndKeys(const std::vector<clap_event_midi_t>& events) {
+    std::vector<std::pair<uint32_t, int>> result;
+    for (const auto& event : events) result.emplace_back(event.header.time, event.data[1]);
+    return result;
 }
 
 }  // namespace react2ap::test

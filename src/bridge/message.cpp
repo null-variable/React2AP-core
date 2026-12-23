@@ -76,6 +76,22 @@ private:
     const ValueView& object;
 };
 
+TimedMidi readMidi(const ValueView& value) {
+    if (!value.isArray() || value.size() != 4) malformed("A MIDI event has to be [seconds, status, data 1, data 2]");
+    const auto time = value[0];
+    const double seconds = time.isInt() || time.isFloat() ? time.getWithDefault<double>(0) : -1;
+    if (!std::isfinite(seconds) || seconds < 0) malformed("The time of a MIDI event has to be 0 or more seconds");
+    TimedMidi event{seconds, {}};
+    for (uint32_t i = 0; i < 3; ++i) {
+        const int64_t least = i == 0 ? 128 : 0;
+        const auto byte = toInteger(value[i + 1]);
+        if (!byte || *byte < least || *byte > least + 127)
+            malformed("The status of a MIDI event has to be 128 to 255, its data 0 to 127");
+        event.bytes[i] = static_cast<uint8_t>(*byte);
+    }
+    return event;
+}
+
 Message readMessage(const ValueView& root) {
     const Fields fields(root);
     const auto version = toInteger(fields.get("v"));
@@ -147,6 +163,15 @@ Message readMessage(const ValueView& root) {
         const auto visible = fields.get("visible");
         if (!visible.isBool()) malformed("'visible' has to be a boolean");
         return UiVisibleMessage{visible.getBool()};
+    }
+    if (type == "midi.send") {
+        fields.allow({"events"});
+        const auto events = fields.get("events");
+        if (!events.isArray()) malformed("'events' has to be an array");
+        MidiSendMessage message;
+        message.events.reserve(events.size());
+        for (uint32_t i = 0; i < events.size(); ++i) message.events.push_back(readMidi(events[i]));
+        return message;
     }
     throw Problem{"E_UNKNOWN_TYPE", "Unknown message type '" + type + "'"};
 }

@@ -19,7 +19,7 @@ namespace {
 
 constexpr int maxUnansweredFrames = 2;
 constexpr std::string_view streamTopic = "stream:";
-constexpr std::string_view transportTopic = "transport", positionTopic = "transport.position";
+constexpr std::string_view transportTopic = "transport", positionTopic = "transport.position", midiTopic = "midi";
 
 constexpr const char* typeNames[] = {"float", "int", "bool", "choice"};
 constexpr const char* scaleNames[] = {"linear", "log", "skew"};
@@ -407,6 +407,10 @@ void Bridge::handle(const SubscribeMessage& content) {
         wantsPosition = true;
         return;
     }
+    if (topic == midiTopic) {
+        if (!std::exchange(wantsMidi, true)) callbacks.takeMidi();  // Not what came before.
+        return;
+    }
     const auto id = topic.starts_with(streamTopic) ? topic.substr(streamTopic.size()) : std::string_view();
     const auto& known = engine.graph().streams;
     if (std::none_of(known.begin(), known.end(), [&](const Stream& stream) { return stream.id == id; }))
@@ -421,6 +425,7 @@ void Bridge::handle(const UnsubscribeMessage& content) {
         sentTransport.reset();
     }
     if (topic == positionTopic) wantsPosition = false;
+    if (topic == midiTopic) wantsMidi = false;
     if (!topic.starts_with(streamTopic)) return;
     const auto found = streams.find(topic.substr(streamTopic.size()));
     if (found == streams.end()) return;
@@ -431,7 +436,7 @@ void Bridge::handle(const UnsubscribeMessage& content) {
 void Bridge::clearSubscriptions() {
     for (const auto& id : streams) engine.setSubscribed(id, false);
     streams.clear();
-    wantsTransport = wantsPosition = false;
+    wantsTransport = wantsPosition = wantsMidi = false;
     sentTransport.reset();
 }
 
@@ -449,6 +454,11 @@ void Bridge::handle(const UiVisibleMessage& content) {
     for (const auto& id : streams) engine.setSubscribed(id, visible);
 }
 
+void Bridge::handle(const MidiSendMessage& content) {
+    if (!content.events.empty() && !callbacks.sendMidi(content.events))
+        fail("E_TOO_LARGE", "There are too many MIDI events waiting for the engine");
+}
+
 // ---- To the screen
 
 void Bridge::update(double seconds) {
@@ -456,6 +466,7 @@ void Bridge::update(double seconds) {
     sendParameters();
     sendResources();
     sendTransport();
+    sendMidi();
     sinceFrame += seconds;
     sendFrame();
 }
@@ -577,6 +588,18 @@ void Bridge::sendTransport() {
     if (sentTransport && isSameState(*sentTransport, now)) return;
     sentTransport = now;
     sendEvent("transport", transportJson(now));
+}
+
+// A screen that comes back gets the newest events it missed, so that no key stays down.
+void Bridge::sendMidi() {
+    if (!wantsMidi || !visible) return;
+    std::string events;
+    for (const auto& event : callbacks.takeMidi()) {
+        std::string item = "[" + jsonNumber(event.seconds);
+        for (const int byte : event.bytes) item += "," + std::to_string(byte);
+        append(events, item + "]");
+    }
+    if (!events.empty()) sendEvent("midi", R"({"events":[)" + events + "]}");
 }
 
 void Bridge::sendFrame() {

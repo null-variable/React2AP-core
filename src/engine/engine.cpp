@@ -161,6 +161,13 @@ struct Engine::Impl {
     void readInputs(const ProcessData& data, int offset, int frames) {
         for (auto& n : nodes.all()) {
             if (!n.isInput()) continue;
+            if (n.isMidiBus) {
+                n.midi.clear();
+                for (const auto& event : data.midi)
+                    if (event.bus == n.bus && event.time >= offset && event.time < offset + frames)
+                        insertInOrder(n.midi, {event.time - offset, event.bytes});
+                continue;
+            }
             n.outputs[0] = nodes.silence(n.outputChannels);
             if (n.bus >= data.inputs.size() || !data.inputs[n.bus].channels[0]) continue;
             const auto out = n.buffers[0].output();
@@ -174,7 +181,13 @@ struct Engine::Impl {
     void writeOutputs(const ProcessData& data, int offset, int frames) {
         const auto dry = canBypass() ? hostBypassDelay.run(nodes.all()[*mainInput].outputs[0], frames) : nodes.silence(1);
         for (const auto& n : nodes.all()) {
-            if (!n.isOutput() || n.bus >= data.outputs.size()) continue;
+            if (!n.isOutput()) continue;
+            if (n.isMidiBus) {
+                if (!data.midiOutput) continue;
+                for (const auto& event : n.midi) insertInOrder(*data.midiOutput, {event.time + offset, event.bytes, n.bus});
+                continue;
+            }
+            if (n.bus >= data.outputs.size()) continue;
             const auto& host = data.outputs[n.bus].channels;
             if (!host[0]) continue;
             const auto passed = n.isMainBus ? dry : nodes.silence(1);
@@ -247,6 +260,12 @@ void Engine::readStreams(double seconds, const std::function<void(const Stream&,
     impl->readStreams(seconds, receive);
 }
 bool Engine::process(const ProcessData& data) { return impl->process(data); }
+size_t Engine::midiOutputCapacity() const {
+    size_t capacity = 0;
+    for (const auto& n : impl->nodes.all())
+        if (n.isOutput() && n.isMidiBus) capacity += maxMidiEvents * n.midiSources.size();
+    return capacity;
+}
 int Engine::latencySamples() const { return impl->nodes.latencySamples(); }
 int64_t Engine::tailSamples() const { return impl->tail.load(std::memory_order_relaxed); }
 

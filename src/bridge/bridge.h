@@ -65,6 +65,10 @@ struct BridgeCallbacks {
     std::function<std::unique_ptr<FileDialog>(FileDialog::Done)> chooseFile;
     std::function<void()> presetLoaded;  // All parameters and resources may have changed.
     std::function<Transport()> transport;  // As of the last audio buffer.
+    // To the engine's MIDI input, starting with the next audio buffer. False when there is no room for them.
+    std::function<bool(const std::vector<TimedMidi>&)> sendMidi;
+    // The MIDI that has come into the engine since the last call, only the newest events if there are many.
+    std::function<std::vector<TimedMidi>()> takeMidi;
 };
 
 class Bridge {
@@ -110,6 +114,7 @@ private:
     void handle(const FrameAckMessage& message);
     void handle(const UiSetMessage& message);
     void handle(const UiVisibleMessage& message);
+    void handle(const MidiSendMessage& message);
 
     // Sends what `work` throws as the error of the call `req`.
     template <typename Work>
@@ -135,6 +140,7 @@ private:
     void sendParameters();
     void sendResources();
     void sendTransport();
+    void sendMidi();
     void sendFrame();
     void sendEvent(std::string_view name, const std::string& data);
     void sendError(const MessageError& error);
@@ -154,7 +160,7 @@ private:
     std::vector<ParameterStatus> parameters;
     std::vector<std::string> sentResources;
     std::set<std::string, std::less<>> streams;  // Subscribed.
-    bool wantsTransport = false, wantsPosition = false;
+    bool wantsTransport = false, wantsPosition = false, wantsMidi = false;
     std::optional<Transport> sentTransport;  // Empty until the first one after a subscription.
     int64_t lastFrame = 0, lastAnswered = 0;
     double sinceFrame = 0;  // Seconds.

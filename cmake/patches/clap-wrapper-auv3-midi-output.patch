@@ -1,0 +1,72 @@
+diff --git a/src/detail/auv3/process.mm b/src/detail/auv3/process.mm
+index 7b24f7a..c6e215a 100644
+--- a/src/detail/auv3/process.mm
++++ b/src/detail/auv3/process.mm
+@@ -818,26 +818,25 @@ AUAudioUnitStatus ProcessAdapter::process(AudioUnitRenderActionFlags *actionFlag
+       if (midiOutputEventListBlock)
+       {
+         umpList = (MIDIEventList *)umpBuffer;
+-        umpCur = MIDIEventListInit(umpList, kMIDIProtocol_1_0);
+         useUMP = true;
+       }
+     }
+ 
+     // Emit one MIDI 1.0 message either as an MT 0x2 UMP word or via the legacy block.
+-    // `off` is the sample offset within this render cycle: MIDIEventList packet
+-    // timestamps are offsets relative to the AudioTimeStamp the list block is
+-    // invoked with (AudioUnitProperties.h), while the legacy 3-byte block takes
+-    // absolute sample time.
++    // `off` is the sample offset within this render cycle. Every message gets a list
++    // of its own, sent at its absolute sample time: when the host only set the legacy
++    // block, the framework makes the list block from it and drops the packet times.
+     auto emitMidi1 = [&](uint32_t off, const uint8_t *bytes, ByteCount len)
+     {
+       if (useUMP)
+       {
+         if (__builtin_available(macOS 12.0, iOS 15.0, *))
+         {
+-          if (!umpCur) return;
++          umpCur = MIDIEventListInit(umpList, kMIDIProtocol_1_0);
+           uint32_t w = ClapWrapper::detail::shared::midi1ToUmpWord(bytes[0], len > 1 ? bytes[1] : 0,
+                                                                    len > 2 ? bytes[2] : 0);
+-          umpCur = MIDIEventListAdd(umpList, sizeof(umpBuffer), umpCur, (MIDITimeStamp)off, 1, &w);
++          umpCur = MIDIEventListAdd(umpList, sizeof(umpBuffer), umpCur, 0, 1, &w);
++          if (umpCur) midiOutputEventListBlock(timestamp->mSampleTime + off, 0, umpList);
+         }
+       }
+       else if (midiOutputEventBlock)
+@@ -912,6 +911,7 @@ AUAudioUnitStatus ProcessAdapter::process(AudioUnitRenderActionFlags *actionFlag
+           {
+             if (__builtin_available(macOS 12.0, iOS 15.0, *))
+             {
++              umpCur = MIDIEventListInit(umpList, kMIDIProtocol_1_0);
+               ClapWrapper::detail::shared::packSysEx7(evt.sysex.buffer, evt.sysex.size,
+                                                       [&](uint32_t w0, uint32_t w1)
+                                                       {
+@@ -919,8 +919,10 @@ AUAudioUnitStatus ProcessAdapter::process(AudioUnitRenderActionFlags *actionFlag
+                                                         uint32_t words[2] = {w0, w1};
+                                                         umpCur = MIDIEventListAdd(
+                                                             umpList, sizeof(umpBuffer), umpCur,
+-                                                            (MIDITimeStamp)off, 2, words);
++                                                            0, 2, words);
+                                                       });
++              if (umpList->numPackets > 0)
++                midiOutputEventListBlock(timestamp->mSampleTime + off, 0, umpList);
+             }
+           }
+           else if (midiOutputEventBlock)
+@@ -935,14 +937,6 @@ AUAudioUnitStatus ProcessAdapter::process(AudioUnitRenderActionFlags *actionFlag
+       }
+     }
+ 
+-    if (useUMP)
+-    {
+-      if (__builtin_available(macOS 12.0, iOS 15.0, *))
+-      {
+-        if (umpList && umpList->numPackets > 0)
+-          midiOutputEventListBlock(timestamp->mSampleTime, 0, umpList);
+-      }
+-    }
+     _outevents.clear();
+     _sysexOutBuffers.reset();
+   }

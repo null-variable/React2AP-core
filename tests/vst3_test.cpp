@@ -12,6 +12,7 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
@@ -121,6 +122,8 @@ public:
         data.outputs = &output;
         data.inputParameterChanges = &events;
         data.outputParameterChanges = &sent;
+        data.inputEvents = &midiIn;
+        data.outputEvents = &midiOut;
         REQUIRE(processor->process(data) == kResultOk);
         return out;
     }
@@ -141,6 +144,7 @@ public:
     Steinberg::IPtr<Vst::IComponent> component;
     Steinberg::IPtr<Vst::IAudioProcessor> processor;
     Steinberg::IPtr<Vst::IEditController> controller;
+    Vst::EventList midiIn, midiOut;
 
 private:
     Vst::HostApplication application;
@@ -198,6 +202,42 @@ TEST_CASE("vst3 and clap read each other's state") {
     CHECK(otherVst3.load(clap.save()));
     CHECK(otherVst3.controller->getParamNormalized(hashHostId("level")) == doctest::Approx(0.25));
     CHECK(otherVst3.save() == saved);
+}
+
+TEST_CASE("MIDI passes through the vst3 plugin at its time") {
+    Vst3Host host(midiThrough());
+    for (const auto direction : {Vst::kInput, Vst::kOutput}) {
+        CHECK(host.component->getBusCount(Vst::kEvent, direction) == 1);
+        CHECK(host.component->activateBus(Vst::kEvent, direction, 0, true) == kResultOk);
+    }
+    host.activate();
+    Vst::Event on{}, off{};
+    on.type = Vst::Event::kNoteOnEvent;
+    on.sampleOffset = 100;
+    on.noteOn.channel = 2;
+    on.noteOn.pitch = 60;
+    on.noteOn.velocity = 100 / 127.0f;
+    off.type = Vst::Event::kNoteOffEvent;
+    off.sampleOffset = 300;
+    off.noteOff.channel = 2;
+    off.noteOff.pitch = 60;
+    host.midiIn.addEvent(on);
+    host.midiIn.addEvent(off);
+    host.run(1, 512);
+
+    REQUIRE(host.midiOut.getEventCount() == 2);
+    Vst::Event event{};
+    REQUIRE(host.midiOut.getEvent(0, event) == kResultOk);
+    CHECK(event.type == Vst::Event::kNoteOnEvent);
+    CHECK(event.sampleOffset == 100);
+    CHECK(event.noteOn.channel == 2);
+    CHECK(event.noteOn.pitch == 60);
+    CHECK(event.noteOn.velocity == doctest::Approx(100 / 127.0));
+    REQUIRE(host.midiOut.getEvent(1, event) == kResultOk);
+    CHECK(event.type == Vst::Event::kNoteOffEvent);
+    CHECK(event.sampleOffset == 300);
+    CHECK(event.noteOff.channel == 2);
+    CHECK(event.noteOff.pitch == 60);
 }
 
 TEST_CASE("vst3 latency") {

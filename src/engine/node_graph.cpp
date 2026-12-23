@@ -115,14 +115,15 @@ void NodeGraph::buildNode(const Node& node) {
 
 void NodeGraph::buildBus(RuntimeNode& n) {
     const auto& id = constString(*n.node, "bus");
-    for (const auto& bus : graph.buses) {
-        if (bus.isInput != n.isInput() || bus.kind != PortKind::audio) continue;
-        if (bus.id == id) {
-            n.outputChannels = bus.channels;
-            n.isMainBus = bus.main;
-            break;
-        }
-        ++n.bus;
+    const auto& own = *std::find_if(graph.buses.begin(), graph.buses.end(), [&](const Bus& bus) {
+        return bus.isInput == n.isInput() && bus.id == id;
+    });
+    for (const auto* bus = graph.buses.data(); bus != &own; ++bus)
+        if (bus->isInput == own.isInput && bus->kind == own.kind) ++n.bus;
+    n.isMidiBus = own.kind == PortKind::midi;
+    if (!n.isMidiBus) {
+        n.outputChannels = own.channels;
+        n.isMainBus = own.main;
     }
     if (n.isOutput()) n.inputs.emplace_back();
     n.alwaysNeeded = n.isOutput();
@@ -180,8 +181,12 @@ void NodeGraph::connect(const std::vector<Edge>& edges) {
     for (const auto& edge : edges) {
         const auto from = findPort(edge.from, false);
         const auto to = findPort(edge.to, true);
-        if (from && to) nodes[byId.at(edge.to.node)].inputs[*to].sources.push_back({byId.at(edge.from.node), *from, {}});
+        auto& target = nodes[byId.at(edge.to.node)];
+        if (from && to) target.inputs[*to].sources.push_back({byId.at(edge.from.node), *from, {}});
+        else target.midiSources.push_back(byId.at(edge.from.node));
     }
+    for (auto& n : nodes)
+        if (n.isMidiBus) n.midi.reserve(maxMidiEvents * std::max<size_t>(n.midiSources.size(), 1));
 }
 
 // Puts every node after its sources, otherwise keeping the order of the file.
@@ -192,10 +197,11 @@ void NodeGraph::sortNodes() {
         for (size_t i = 0; i < nodes.size(); ++i) {
             if (newIndex[i] != nodes.size()) continue;
             const auto& inputs = nodes[i].inputs;
+            const auto isPlaced = [&](size_t node) { return newIndex[node] != nodes.size(); };
             const bool ready = std::all_of(inputs.begin(), inputs.end(), [&](const InputPort& port) {
                 return std::all_of(port.sources.begin(), port.sources.end(),
-                                   [&](const Source& s) { return newIndex[s.node] != nodes.size(); });
-            });
+                                   [&](const Source& s) { return isPlaced(s.node); });
+            }) && std::all_of(nodes[i].midiSources.begin(), nodes[i].midiSources.end(), isPlaced);
             if (!ready) continue;
             newIndex[i] = order.size();
             order.push_back(i);
@@ -207,6 +213,7 @@ void NodeGraph::sortNodes() {
         auto& n = sorted.emplace_back(std::move(nodes[i]));
         for (auto& port : n.inputs)
             for (auto& source : port.sources) source.node = newIndex[source.node];
+        for (auto& source : n.midiSources) source = newIndex[source];
     }
     nodes = std::move(sorted);
 }

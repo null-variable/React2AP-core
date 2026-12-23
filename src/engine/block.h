@@ -70,6 +70,25 @@ struct OutputView {
     int channelCount = 1;
 };
 
+// One short MIDI message.
+struct MidiEvent {
+    int time = 0;  // In samples from the start of the buffer.
+    std::array<uint8_t, 3> bytes{};
+    size_t bus = 0;  // Among the MIDI buses of its direction. Only counts at the host's side.
+};
+
+// The most MIDI events the engine takes in one buffer.
+inline constexpr size_t maxMidiEvents = 1024;
+
+// Keeps the order of time, and of arrival at the same time. Never allocates: without room the event is
+// dropped.
+inline void insertInOrder(std::vector<MidiEvent>& events, const MidiEvent& event) {
+    if (events.size() == events.capacity()) return;
+    const auto place = std::upper_bound(events.begin(), events.end(), event.time,
+                                        [](int time, const MidiEvent& other) { return time < other.time; });
+    events.insert(place, event);
+}
+
 // The nodes inside a structure block such as oversample or feedback. The block prepares, resets and
 // runs them.
 class SubgraphRunner {

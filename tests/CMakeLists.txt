@@ -1,6 +1,7 @@
 # The SDK code that hosts use to load a bundle.
 set(vst3_hosting ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/hosting)
 add_library(react2ap_vst3_hosting STATIC
+  ${vst3_hosting}/eventlist.cpp
   ${vst3_hosting}/hostclasses.cpp
   ${vst3_hosting}/module.cpp
   ${vst3_hosting}/parameterchanges.cpp

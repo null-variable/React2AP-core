@@ -70,8 +70,11 @@ struct RuntimeNode {
     std::vector<Binding> bindings;
     std::unique_ptr<NodeGraph> subgraph;  // Only for the structure nodes that run one.
     std::unique_ptr<Block> block;         // Null for the inputs and outputs of the scope.
-    size_t bus = 0;  // For bus nodes: the index among the audio buses of its direction.
-    bool isMainBus = false;
+    size_t bus = 0;  // For bus nodes: the index among the buses of its direction and kind.
+    bool isMainBus = false;  // Of the audio.
+    bool isMidiBus = false;
+    std::vector<size_t> midiSources;  // Nodes whose MIDI comes in here.
+    std::vector<MidiEvent> midi;      // What the node passes on in this chunk, in time order.
     std::vector<InputPort> inputs;
     std::vector<AudioView> views;  // One for each input.
     int outputChannels = 1;

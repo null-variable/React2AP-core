@@ -193,6 +193,7 @@ private:
 
         readPlugin(root["plugin"], "plugin");
         readBuses(root["buses"], "buses");
+        checkAuType();
         readParameters(root["parameters"], "parameters");
 
         const auto top = root["graph"];
@@ -258,9 +259,6 @@ private:
         p.auType = readString(au["type"], path + ".au.type");
         p.auSubtype = readString(au["subtype"], path + ".au.subtype");
         p.auManufacturer = readString(au["manufacturer"], path + ".au.manufacturer");
-        const std::string expected =
-            p.kind == PluginKind::effect ? "aufx" : p.kind == PluginKind::instrument ? "aumu" : "aumi";
-        if (p.auType != expected) fail("E_SCHEMA", path + ".au.type", "Expected " + expected);
         const auto isCode = [](const std::string& code) {
             return code.size() == 4 && std::all_of(code.begin(), code.end(), [](char c) { return c >= ' ' && c <= '~'; });
         };
@@ -268,6 +266,19 @@ private:
         if (!isCode(p.auManufacturer) || std::none_of(p.auManufacturer.begin(), p.auManufacturer.end(),
                                                       [](char c) { return c >= 'A' && c <= 'Z'; }))
             fail("E_AU_CODE", path + ".au.manufacturer", "Expected 4 ASCII characters with an uppercase letter");
+    }
+
+    // Hosts send MIDI to an effect only when its type is aumf.
+    void checkAuType() {
+        const auto& p = graph.plugin;
+        if (p.auType.empty()) return;  // Reported already.
+        const bool takesMidi = std::any_of(graph.buses.begin(), graph.buses.end(),
+                                           [](const Bus& bus) { return bus.isInput && bus.kind == PortKind::midi; });
+        const std::string expected = p.kind == PluginKind::instrument ? "aumu"
+                                     : p.kind == PluginKind::midi     ? "aumi"
+                                     : takesMidi                      ? "aumf"
+                                                                      : "aufx";
+        if (p.auType != expected) fail("E_SCHEMA", "plugin.formats.au.type", "Expected " + expected);
     }
 
     void readUi(const ValueView& v, const std::string& path) {

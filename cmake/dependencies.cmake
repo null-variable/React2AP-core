@@ -44,15 +44,21 @@ endif()
 # clap-wrapper (MIT): turns the CLAP plugin into other formats. 0.18.0
 # The patch sets the main thread of the VST3 wrapper, which never does so itself. Without it, a request
 # for a window size always counts as accepted, even when the host refuses.
+# The AUv2 patch gives the MIDI that the wrapper sends its time and finds the port by its index.
+# The AUv3 patch keeps the time of sent MIDI in hosts that only take the older kind of MIDI output.
 # CMake may run the patch step again, so it leaves a patched source alone. PATCHES of CPM would undo it.
-set(wrapper_patch ${CMAKE_CURRENT_LIST_DIR}/patches/clap-wrapper-vst3-main-thread.patch)
+set(thread_patch ${CMAKE_CURRENT_LIST_DIR}/patches/clap-wrapper-vst3-main-thread.patch)
+set(auv2_midi_patch ${CMAKE_CURRENT_LIST_DIR}/patches/clap-wrapper-auv2-midi-output.patch)
+set(auv3_midi_patch ${CMAKE_CURRENT_LIST_DIR}/patches/clap-wrapper-auv3-midi-output.patch)
 set(CLAP_SDK_ROOT ${clap_SOURCE_DIR})
 set(VST3_SDK_ROOT ${vst3sdk_SOURCE_DIR})
 CPMAddPackage(
   NAME clap_wrapper
   GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
   GIT_TAG c3a2531a5e66572b4246fc64271e2103d0de37bb
-  PATCH_COMMAND git apply --reverse --check ${wrapper_patch} || git apply ${wrapper_patch}
+  PATCH_COMMAND git apply --reverse --check ${thread_patch} || git apply ${thread_patch}
+  COMMAND git apply --reverse --check ${auv2_midi_patch} || git apply ${auv2_midi_patch}
+  COMMAND git apply --reverse --check ${auv3_midi_patch} || git apply ${auv3_midi_patch}
   EXCLUDE_FROM_ALL YES
   SYSTEM YES
 )

@@ -22,7 +22,7 @@ std::string graphJson() {
     auto d = leveled();
     d.nodes += "," + node("n", "limiter", R"("lookahead":{"const":"5"},"truePeak":{"const":false})");
     d.edges = edge("input_main:out", "g:in") + "," + edge("g:out", "n:in") + "," + edge("n:out", "output_main:in");
-    return d.json();
+    return midiThrough(d);
 }
 
 // Stays until the tests end, because the screen's files are read when it opens.
@@ -63,7 +63,7 @@ public:
         REQUIRE((type != nil));
         controller = [type new];
         NSError* error = nil;
-        unit = [controller createAudioUnitWithComponentDescription:{kAudioUnitType_Effect, 'Mfl1', 'Vndr', 0, 0} error:&error];
+        unit = [controller createAudioUnitWithComponentDescription:{kAudioUnitType_MusicEffect, 'Mfl1', 'Vndr', 0, 0} error:&error];
         REQUIRE_MESSAGE((unit != nil), std::string(error.description.UTF8String ?: ""));
     }
 
@@ -148,6 +148,28 @@ TEST_CASE("the auv3 plugin sounds like the clap plugin") {
     const auto latency = clap.extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY)->get(clap.plugin);
     CHECK(latency > 0);
     CHECK(au.unit.latency * 48000 == doctest::Approx(latency));
+}
+
+TEST_CASE("MIDI passes through the auv3 plugin at its time") {
+    Auv3Host au;
+    std::vector<clap_event_midi_t> played;
+    auto* const events = &played;
+    au.unit.MIDIOutputEventBlock = ^OSStatus(AUEventSampleTime time, uint8_t, NSInteger length, const uint8_t* bytes) {
+        if (length == 3) events->push_back(midiEvent(static_cast<uint32_t>(time), bytes[0], bytes[1], bytes[2]));
+        return noErr;
+    };
+    au.activate();
+    const auto schedule = au.unit.scheduleMIDIEventBlock;
+    REQUIRE((schedule != nil));
+    const uint8_t on[] = {0x92, 60, 100}, off[] = {0x82, 64, 0};
+    schedule(AUEventSampleTimeImmediate + 100, 0, 3, on);
+    schedule(AUEventSampleTimeImmediate + 300, 0, 3, off);
+    au.run(1, 512);
+    CHECK(timesAndKeys(played) == std::vector<std::pair<uint32_t, int>>{{100, 60}, {300, 64}});
+    REQUIRE(played.size() == 2);
+    CHECK(played[0].data[0] == 0x92);
+    CHECK(played[0].data[2] == 100);
+    CHECK(played[1].data[0] == 0x82);
 }
 
 TEST_CASE("the auv3 view shows the plugin's screen") {

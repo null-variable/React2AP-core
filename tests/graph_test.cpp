@@ -120,6 +120,19 @@ TEST_CASE("format versions") {
     }
 }
 
+TEST_CASE("an effect with a MIDI input is a music effect") {
+    const auto effect = filterExample().json();
+    const auto withBus = [](const std::string& json, const std::string& direction) {
+        return replaceAll(json, R"("buses":[)",
+                          R"("buses":[{"id":"keys","direction":")" + direction + R"(","kind":"midi","main":false},)");
+    };
+    const auto musicEffect = replaceAll(effect, "aufx", "aumf");
+    CHECK(codes(musicEffect) == "E_SCHEMA");
+    CHECK(codes(withBus(effect, "in")) == "E_SCHEMA");
+    CHECK(codes(withBus(musicEffect, "in")) == "");
+    CHECK(codes(withBus(effect, "out")) == "");
+}
+
 TEST_CASE("top-level rules") {
     const auto valid = filterExample().json();
     CHECK(codes(replaced(valid, R"("name":"My Filter")", R"("name":"My Filter","extra":1)")) == "E_SCHEMA");

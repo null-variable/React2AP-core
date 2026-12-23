@@ -44,5 +44,5 @@ private:
     }
 };
 
-// Not the factory for music devices that clap-wrapper uses: effects take no MIDI.
-AUSDK_COMPONENT_ENTRY(ausdk::AUBaseFactory, React2APAudioUnit)
+// Also answers the calls that bring MIDI. Every kind of plugin may have a MIDI input.
+AUSDK_COMPONENT_ENTRY(ausdk::AUMusicDeviceFactory, React2APAudioUnit)

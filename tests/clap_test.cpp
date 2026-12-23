@@ -243,6 +243,68 @@ TEST_CASE("the clap host's transport reaches the screen") {
     CHECK(screen.lastHas(R"({"playing":false,"recording":false,"bpm":null,"timeSignature":null,"loop":null,"beats":null,"seconds":null})"));
 }
 
+namespace {
+
+// The gain, and beside it MIDI that goes straight from the input to the output.
+}  // namespace
+
+TEST_CASE("MIDI passes through the clap plugin at its time") {
+    Host host(midiThrough());
+    const auto* ports = host.extension<clap_plugin_note_ports_t>(CLAP_EXT_NOTE_PORTS);
+    for (const bool isInput : {true, false}) {
+        CHECK(ports->count(host.plugin, isInput) == 1);
+        clap_note_port_info_t info{};
+        REQUIRE(ports->get(host.plugin, 0, isInput, &info));
+        CHECK(std::string(info.name) == "keys");
+        CHECK(info.preferred_dialect == CLAP_NOTE_DIALECT_MIDI);
+        CHECK(!ports->get(host.plugin, 1, isInput, &info));
+    }
+    for (const uint32_t size : {512u, 100u, 7u}) {
+        CAPTURE(size);
+        host.activate();
+        host.midiIn = {midiEvent(0, 0x90, 60, 100), midiEvent(300, 0x90, 64, 100), midiEvent(300, 0x80, 60, 0), midiEvent(1023, 0x80, 64, 0)};
+        host.midiOut.clear();
+        host.run(1, 1024, size);
+        CHECK(timesAndKeys(host.midiOut) == std::vector<std::pair<uint32_t, int>>{{0, 60}, {300, 64}, {300, 60}, {1023, 64}});
+        host.deactivate();
+    }
+}
+
+TEST_CASE("no MIDI is lost when much comes at once") {
+    Host host(midiThrough());
+    host.activate();
+    for (uint32_t i = 0; i < 3000; ++i) host.midiIn.push_back(midiEvent(i / 6, 0x90, static_cast<uint8_t>(i % 128), 1));
+    host.run(1, 512, 512);
+    CHECK(timesAndKeys(host.midiOut) == timesAndKeys(host.midiIn));
+}
+
+TEST_CASE("a clap plugin without MIDI has no note ports") {
+    Host host(leveled().json());
+    CHECK(!host.plugin->get_extension(host.plugin, CLAP_EXT_NOTE_PORTS));
+}
+
+TEST_CASE("the screen plays MIDI and sees it") {
+    Host host(midiThrough());
+    TestScreen screen(host);
+    screen.say(R"({"v":1,"t":"midi.send","events":[[0,144,50,100]]})");  // Without audio nothing plays it.
+    host.activate();
+    screen.say(R"({"v":1,"t":"subscribe","topic":"midi"})");
+    screen.say(R"({"v":1,"t":"midi.send","events":[[0,144,60,100],[0.0125,128,60,0]]})");  // 600 samples apart.
+    host.midiIn = {midiEvent(120, 0x90, 72, 90)};
+    host.run(1, 1024, 256);
+    CHECK(timesAndKeys(host.midiOut) == std::vector<std::pair<uint32_t, int>>{{0, 60}, {120, 72}, {600, 60}});
+    screen.messages.clear();
+    screen.calls->update(host.plugin, 0.02);
+    CHECK(screen.lastHas(R"("name":"midi","data":{"events":[[0,144,60,100],[0.0025,144,72,90],[0.0125,128,60,0]]})"));
+
+    host.midiIn.clear();
+    for (uint32_t i = 0; i < 300; ++i) host.midiIn.push_back(midiEvent(i, 0x90, static_cast<uint8_t>(i % 128), 1));
+    host.run(1, 512, 512);
+    screen.messages.clear();
+    screen.calls->update(host.plugin, 0.02);
+    CHECK(screen.lastHas(R"("events":[[0,144,44,1],)"));  // The newest 256.
+}
+
 TEST_CASE("closing the screen ends its edits") {
     Host host(leveled().json());
     const auto level = hashHostId("level");

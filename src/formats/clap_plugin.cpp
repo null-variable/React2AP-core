@@ -18,6 +18,7 @@
 #include "engine/parameter_text.h"
 #include "engine/session.h"
 #include "formats/edit_queue.h"
+#include "formats/midi_queue.h"
 #include "platform/handoff.h"
 #if defined(__APPLE__)
 #include "platform/file_dialog.h"
@@ -28,6 +29,7 @@ namespace react2ap {
 namespace {
 
 constexpr size_t eventCapacity = 1024;
+constexpr size_t shownMidiEvents = 256;  // The most the screen gets at once.
 
 // Cuts long text between characters, not inside one.
 void copyText(char* out, size_t size, std::string_view text) {
@@ -67,7 +69,10 @@ public:
         plugin.start_processing = [](const clap_plugin_t*) { return true; };
         plugin.stop_processing = [](const clap_plugin_t*) {};
         plugin.reset = [](const clap_plugin_t* p) {
-            if (self(p).engine) self(p).engine->reset();
+            if (!self(p).engine) return;
+            self(p).engine->reset();
+            self(p).midi.clear();
+            self(p).screenMidi.clear();
         };
         plugin.process = [](const clap_plugin_t* p, const clap_process_t* data) { return self(p).process(*data); };
         plugin.get_extension = [](const clap_plugin_t* p, const char* id) { return self(p).extension(id); };
@@ -134,7 +139,10 @@ private:
         const auto& graph = engine->graph();
         for (size_t i = 0; i < graph.parameters.size(); ++i) parameterByHostId.emplace(graph.parameters[i].hostId, i);
         for (const auto& bus : graph.buses) {
-            if (bus.kind != PortKind::audio) continue;
+            if (bus.kind == PortKind::midi) {
+                (bus.isInput ? midiInputs : midiOutputs).push_back(&bus);
+                continue;
+            }
             auto& ports = bus.isInput ? inputPorts : outputPorts;
             ports.push_back({&bus, ports.size()});
         }
@@ -146,6 +154,9 @@ private:
         inputsNow.resize(inputPorts.size());
         outputsNow.resize(outputPorts.size());
         events.reserve(eventCapacity);
+        midi.reserve(maxMidiEvents);
+        midiOutput.reserve(engine->midiOutputCapacity());
+        playedMidi.prepare(shownMidiEvents, maxMidiEvents);
         session.emplace(*engine, bundle.resources, [this] { host->request_callback(host); });
         presets.emplace(bundle.resources / "presets", userPresetFolder(graph.plugin), [this] { host->request_callback(host); });
         connectBridge();
@@ -186,7 +197,39 @@ private:
                                            stateReplaced();
                                            markDirty();
                                        },
-                                       [this] { return transport.read(); }});
+                                       [this] { return transport.read(); },
+                                       [this](const std::vector<TimedMidi>& sent) { return playFromScreen(sent); },
+                                       [this] { return takePlayedMidi(); }});
+    }
+
+    // Without a MIDI input or without audio nothing could play the events, now or later.
+    bool playFromScreen(const std::vector<TimedMidi>& sent) {
+        if (midiInputs.empty() || !active) return true;
+        if (!screenMidi.push(sent)) return false;
+        host->request_process(host);
+        return true;
+    }
+
+    std::vector<TimedMidi> takePlayedMidi() {
+        std::vector<TimedMidi> result;
+        uint64_t from = 0, to = 0;
+        do {
+            result.clear();
+            to = playedMidi.written();
+            from = std::max({shownMidi, playedMidi.oldest(), to - std::min<uint64_t>(to, shownMidiEvents)});
+            uint64_t first = 0;
+            for (uint64_t i = from; i < to; ++i) {
+                const uint64_t packed = playedMidi.at(i);
+                const uint64_t time = packed >> 24;
+                if (i == from) first = time;
+                // The time has 40 bits and may have wrapped around in between.
+                const uint64_t distance = (time - first) & ((uint64_t{1} << 40) - 1);
+                result.push_back({static_cast<double>(distance) / sampleRate,
+                                  {static_cast<uint8_t>(packed >> 16), static_cast<uint8_t>(packed >> 8), static_cast<uint8_t>(packed)}});
+            }
+        } while (from < to && !playedMidi.stillHolds(from));
+        shownMidi = to;
+        return result;
     }
 
     static std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
@@ -270,6 +313,8 @@ private:
         const int latency = engine->latencySamples();
         if (std::exchange(reportedLatency, latency) != latency && hostLatency) hostLatency->changed(host);
         reportedTail = engine->tailSamples();
+        midi.clear();
+        screenMidi.clear();
         active = true;
         bridge->setAudio({rate, static_cast<int>(std::min<uint32_t>(maxFrames, INT32_MAX)), latency});
         return true;
@@ -288,6 +333,7 @@ private:
             return CLAP_PROCESS_SLEEP;
         }
         connect(data);
+        sendEdits(data.out_events);  // First, because the host wants all events in the order of time.
         if (data.transport) readTransport(*data.transport);
         else tempo = 120, beat.reset(), transportNow = {};
 
@@ -295,27 +341,34 @@ private:
         const int frames = static_cast<int>(data.frames_count);
         int start = 0;
         events.clear();
+        screenMidi.take(frames, sampleRate, [&](int time, const auto& bytes) { insertInOrder(midi, {time, bytes}); });
         const uint32_t count = data.in_events ? data.in_events->size(data.in_events) : 0;
         for (uint32_t i = 0; i < count; ++i) {
             const auto* header = data.in_events->get(data.in_events, i);
             const int time = std::clamp(static_cast<int>(std::min<uint32_t>(header->time, INT32_MAX)), start, frames);
             if (header->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
             if (header->type == CLAP_EVENT_TRANSPORT) {
-                run(start, time);
+                run(start, time, data.out_events);
                 start = time;
                 readTransport(*reinterpret_cast<const clap_event_transport_t*>(header));
             } else if (const auto change = readParameter(*header)) {
                 if (events.size() == eventCapacity) {
-                    run(start, time);
+                    run(start, time, data.out_events);
                     start = time;
                 }
                 events.push_back({time - start, change->first, change->second});
+            } else if (auto event = readMidi(*header)) {
+                if (midi.size() == maxMidiEvents) {
+                    run(start, time, data.out_events);
+                    start = time;
+                }
+                event->time = time - start;
+                insertInOrder(midi, *event);
             }
         }
-        const bool idle = run(start, frames);
+        const bool idle = run(start, frames, data.out_events) && midi.empty() && !screenMidi.isWaiting();
         transport.write(transportNow);
 
-        sendEdits(data.out_events);
         restartIfNeeded();
         if (const auto tail = engine->tailSamples(); std::exchange(reportedTail, tail) != tail && hostTail)
             hostTail->changed(host);
@@ -373,17 +426,60 @@ private:
         return std::pair{found->second, fromHost(engine->graph().parameters[found->second], event.value)};
     }
 
+    // Its time is still 0. Some wrappers send notes to a port that asks for MIDI.
+    std::optional<MidiEvent> readMidi(const clap_event_header_t& header) const {
+        MidiEvent result;
+        int port = 0;
+        if (header.type == CLAP_EVENT_MIDI) {
+            const auto& event = reinterpret_cast<const clap_event_midi_t&>(header);
+            port = event.port_index;
+            std::copy_n(event.data, 3, result.bytes.begin());
+        } else if (header.type == CLAP_EVENT_NOTE_ON || header.type == CLAP_EVENT_NOTE_OFF) {
+            const auto& event = reinterpret_cast<const clap_event_note_t&>(header);
+            if (event.key < 0 || event.key > 127 || event.channel < 0 || event.channel > 15) return {};
+            port = event.port_index;
+            const bool isOn = header.type == CLAP_EVENT_NOTE_ON;
+            // A note on with velocity 0 would be a note off.
+            const auto velocity = std::clamp(std::lround(event.velocity * 127), isOn ? 1L : 0L, 127L);
+            result.bytes = {static_cast<uint8_t>((isOn ? 0x90 : 0x80) | event.channel), static_cast<uint8_t>(event.key),
+                            static_cast<uint8_t>(velocity)};
+        } else {
+            return {};
+        }
+        result.bus = static_cast<size_t>(std::max(port, 0));  // -1 means any port.
+        return result.bus < midiInputs.size() ? std::optional(result) : std::nullopt;
+    }
+
     // Hands over the collected events. Those at `end` take effect after it.
-    bool run(int start, int end) {
+    bool run(int start, int end, const clap_output_events_t* out) {
         for (size_t i = 0; i < inputs.size(); ++i)
             for (size_t c = 0; c < 2; ++c)
                 inputsNow[i].channels[c] = inputs[i].channels[c] ? inputs[i].channels[c] + start : nullptr;
         for (size_t i = 0; i < outputs.size(); ++i)
             for (size_t c = 0; c < 2; ++c)
                 outputsNow[i].channels[c] = outputs[i].channels[c] ? outputs[i].channels[c] + start : nullptr;
-        const bool idle = engine->process({inputsNow, outputsNow, events, end - start, tempo, offline, beat});
-        if (beat) *beat += (end - start) * tempo / 60 / sampleRate;
+        const int frames = end - start;
+        const auto later = std::find_if(midi.begin(), midi.end(), [&](const MidiEvent& event) { return event.time >= frames; });
+        const auto count = static_cast<size_t>(later - midi.begin());
+        playedMidi.write(count, [&](size_t i) {
+            const auto& bytes = midi[i].bytes;
+            return (clock + static_cast<uint64_t>(midi[i].time)) << 24 | uint64_t{bytes[0]} << 16 | uint64_t{bytes[1]} << 8 | bytes[2];
+        });
+        midiOutput.clear();
+        const bool idle = engine->process(
+            {inputsNow, outputsNow, events, frames, tempo, offline, beat, std::span(midi).first(count), &midiOutput});
+        for (const auto& event : midiOutput) {
+            clap_event_midi_t sent{};
+            sent.header = {sizeof sent, static_cast<uint32_t>(start + event.time), CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
+            sent.port_index = static_cast<uint16_t>(event.bus);
+            std::copy(event.bytes.begin(), event.bytes.end(), sent.data);
+            if (out) out->try_push(out, &sent.header);
+        }
+        if (beat) *beat += frames * tempo / 60 / sampleRate;
+        clock += static_cast<uint64_t>(frames);
         events.clear();
+        midi.erase(midi.begin(), later);
+        for (auto& event : midi) event.time -= frames;
         return idle;
     }
 
@@ -393,6 +489,7 @@ private:
         static constexpr clap_plugin_params_t params{countParameters, parameterInfo, parameterValue,
                                                      parameterText,   parseParameter, flush};
         static constexpr clap_plugin_audio_ports_t audioPorts{countPorts, portInfo};
+        static constexpr clap_plugin_note_ports_t notePorts{countNotePorts, notePortInfo};
         static constexpr clap_plugin_state_t state{save, load};
         static constexpr clap_plugin_latency_t latency{
             [](const clap_plugin_t* p) { return static_cast<uint32_t>(self(p).reportedLatency); }};
@@ -404,6 +501,7 @@ private:
         static constexpr clap_plugin_render_t render{[](const clap_plugin_t*) { return false; }, setRenderMode};
         if (id == CLAP_EXT_PARAMS) return &params;
         if (id == CLAP_EXT_AUDIO_PORTS) return &audioPorts;
+        if (id == CLAP_EXT_NOTE_PORTS && !(midiInputs.empty() && midiOutputs.empty())) return &notePorts;
         if (id == CLAP_EXT_STATE) return &state;
         if (id == CLAP_EXT_LATENCY) return &latency;
         if (id == CLAP_EXT_TAIL) return &tail;
@@ -648,6 +746,20 @@ private:
         return true;
     }
 
+    static uint32_t countNotePorts(const clap_plugin_t* p, bool isInput) {
+        return static_cast<uint32_t>((isInput ? self(p).midiInputs : self(p).midiOutputs).size());
+    }
+
+    static bool notePortInfo(const clap_plugin_t* p, uint32_t index, bool isInput, clap_note_port_info_t* info) {
+        const auto& ports = isInput ? self(p).midiInputs : self(p).midiOutputs;
+        if (index >= ports.size()) return false;
+        *info = {};
+        info->id = hashHostId(ports[index]->id);
+        info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
+        copyText(info->name, sizeof info->name, ports[index]->id);
+        return true;
+    }
+
     // Without a graph the state is only passed through, so that nothing is lost.
     static bool save(const clap_plugin_t* p, const clap_ostream_t* stream) {
         return guarded([&] {
@@ -702,6 +814,7 @@ private:
     std::optional<std::vector<std::byte>> untouchedState;
     std::unordered_map<clap_id, size_t> parameterByHostId;
     std::vector<AudioPort> inputPorts, outputPorts;  // In the order the host sees.
+    std::vector<const Bus*> midiInputs, midiOutputs;
 
     double sampleRate = 48000;
     int reportedLatency = 0;
@@ -713,12 +826,18 @@ private:
     std::vector<HostInput> inputs, inputsNow;
     std::vector<HostOutput> outputs, outputsNow;
     std::vector<ParameterEvent> events;
+    std::vector<MidiEvent> midi;        // In time order. What is late for a buffer stays for the next one.
+    std::vector<MidiEvent> midiOutput;  // Of one run.
+    uint64_t clock = 0;                 // All samples so far.
     double tempo = 120;
     std::optional<double> beat;
     Transport transportNow;
     int64_t reportedTail = 0;
 
     Latest<Transport> transport;  // From the audio thread to the screen.
+    Ring<uint64_t> playedMidi;    // The same way: the clock's lower 40 bits, then the three bytes.
+    uint64_t shownMidi = 0;       // Up to where the screen has them.
+    MidiQueue screenMidi;
 
     EditQueue edits;
     void* screen = nullptr;

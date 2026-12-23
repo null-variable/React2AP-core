@@ -73,6 +73,8 @@ struct Screen {
     int dialogs = 0;            // Open now.
     FileDialog::Done choose;    // Ends the last dialog.
     Transport transport;        // Of the host.
+    std::vector<TimedMidi> played, received;  // To the engine, and what came into it.
+    bool hasMidiRoom = true;
     std::optional<Bridge> bridge;
 
     explicit Screen(const std::string& format = "clap") {
@@ -90,7 +92,12 @@ struct Screen {
                                            choose = std::move(done);
                                            return std::make_unique<TestDialog>(dialogs);
                                        },
-                                       [this] { edits += "preset "; }, [this] { return transport; }});
+                                       [this] { edits += "preset "; }, [this] { return transport; },
+                                       [this](const std::vector<TimedMidi>& events) {
+                                           if (hasMidiRoom) played = events;
+                                           return hasMidiRoom;
+                                       },
+                                       [this] { return std::exchange(received, {}); }});
     }
 
     void connect() {
@@ -637,6 +644,60 @@ TEST_CASE("the screen follows the host's transport") {
         screen.update();
         CHECK(screen.sent.empty());
     }
+}
+
+TEST_CASE("the screen plays MIDI") {
+    Screen screen;
+    screen.connect();
+    screen.say(R"("t":"midi.send","events":[[0,144,60,100],[0.012,128,60,0]])");
+    CHECK(screen.sent.empty());
+    REQUIRE(screen.played.size() == 2);
+    CHECK(screen.played[0].bytes == std::array<uint8_t, 3>{144, 60, 100});
+    CHECK(screen.played[1].seconds == 0.012);
+    CHECK(screen.played[1].bytes == std::array<uint8_t, 3>{128, 60, 0});
+
+    screen.hasMidiRoom = false;
+    screen.say(R"("t":"midi.send","events":[])");
+    CHECK(screen.sent.empty());
+    screen.say(R"("t":"midi.send","events":[[0,144,60,100]])");
+    CHECK(screen.error() == "E_TOO_LARGE");
+    for (const char* event : {"[0,144,60]", "[0,127,60,0]", "[0,256,60,0]", "[0,144,128,0]", "[0,144,60,-1]", "[-1,144,60,0]", "1"}) {
+        CAPTURE(event);
+        screen.say(R"("t":"midi.send","events":[)" + std::string(event) + "]");
+        CHECK(screen.error() == "E_MALFORMED");
+    }
+}
+
+TEST_CASE("the screen sees the MIDI that comes in") {
+    Screen screen;
+    screen.connect();
+    screen.received = {{0, {144, 60, 100}}};
+    screen.update();
+    CHECK(screen.sent.empty());
+    screen.say(R"("t":"subscribe","topic":"midi")");
+    screen.update();
+    CHECK(screen.sent.empty());  // That was before.
+
+    screen.received = {{0, {144, 60, 100}}, {0.5, {128, 60, 0}}};
+    screen.update();
+    REQUIRE(screen.sent.size() == 1);
+    CHECK(screen.sent[0].find(R"("name":"midi","data":{"events":[[0,144,60,100],[0.5,128,60,0]]})") != std::string::npos);
+    screen.sent.clear();
+    screen.update();
+    CHECK(screen.sent.empty());
+
+    screen.say(R"("t":"ui.visible","visible":false)");
+    screen.received = {{0, {144, 62, 100}}};
+    screen.update();
+    CHECK(screen.sent.empty());
+    screen.say(R"("t":"ui.visible","visible":true)");
+    screen.update();
+    CHECK(screen.sent.size() == 1);
+    screen.sent.clear();
+    screen.say(R"("t":"unsubscribe","topic":"midi")");
+    screen.received = {{0, {144, 64, 100}}};
+    screen.update();
+    CHECK(screen.sent.empty());
 }
 
 TEST_CASE("files are reported without their path") {

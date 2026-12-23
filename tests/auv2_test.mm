@@ -36,7 +36,8 @@ public:
         const auto factory = reinterpret_cast<AudioComponentFactoryFunction>(dlsym(library, "React2APAudioUnitFactory"));
         REQUIRE(factory);
         static OSType subtype = 'Tst0';
-        const AudioComponentDescription description{kAudioUnitType_Effect, subtype++, 'Vndr', 0, 0};
+        const OSType type = graphJson.find("aumf") == std::string::npos ? kAudioUnitType_Effect : kAudioUnitType_MusicEffect;
+        const AudioComponentDescription description{type, subtype++, 'Vndr', 0, 0};
         const auto component = AudioComponentRegister(&description, CFSTR("Vendor: Test"), 1, factory);
         REQUIRE(component);
         opened = AudioComponentInstanceNew(component, &unit);
@@ -195,6 +196,33 @@ TEST_CASE("auv2 and clap read each other's state") {
     CHECK(otherAu.value("level") == doctest::Approx(0.25));
     CHECK(otherAu.save() == saved);
     CHECK(otherAu.load(saved, CFSTR("other")) != noErr);
+}
+
+TEST_CASE("MIDI passes through the auv2 plugin at its time") {
+    AuHost au(midiThrough());
+    REQUIRE(au.opened == noErr);
+    std::vector<clap_event_midi_t> played;
+    const AUMIDIOutputCallbackStruct callback{
+        [](void* context, const AudioTimeStamp*, UInt32, const MIDIPacketList* list) {
+            const auto* packet = &list->packet[0];
+            for (UInt32 i = 0; i < list->numPackets; ++i, packet = MIDIPacketNext(packet))
+                for (UInt16 at = 0; at + 3 <= packet->length; at += 3)
+                    static_cast<std::vector<clap_event_midi_t>*>(context)->push_back(midiEvent(
+                        static_cast<uint32_t>(packet->timeStamp), packet->data[at], packet->data[at + 1], packet->data[at + 2]));
+            return OSStatus{noErr};
+        },
+        &played};
+    REQUIRE(AudioUnitSetProperty(au.unit, kAudioUnitProperty_MIDIOutputCallback, kAudioUnitScope_Global, 0, &callback,
+                                 sizeof callback) == noErr);
+    au.activate();
+    CHECK(MusicDeviceMIDIEvent(au.unit, 0x92, 60, 100, 100) == noErr);
+    CHECK(MusicDeviceMIDIEvent(au.unit, 0x82, 64, 0, 300) == noErr);
+    au.run(1, 512);
+    CHECK(timesAndKeys(played) == std::vector<std::pair<uint32_t, int>>{{100, 60}, {300, 64}});
+    REQUIRE(played.size() == 2);
+    CHECK(played[0].data[0] == 0x92);
+    CHECK(played[0].data[2] == 100);
+    CHECK(played[1].data[0] == 0x82);
 }
 
 TEST_CASE("auv2 latency") {

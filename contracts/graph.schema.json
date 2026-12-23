@@ -36,7 +36,10 @@
               { "contains": { "$ref": "#/$defs/mainAudioOutput" }, "maxContains": 1 }
             ]
           }
-        }
+        },
+        "if": { "properties": { "buses": { "contains": { "$ref": "#/$defs/midiInput" } } } },
+        "then": { "properties": { "plugin": { "properties": { "formats": { "$ref": "#/$defs/auMusicEffect" } } } } },
+        "else": { "properties": { "plugin": { "properties": { "formats": { "$ref": "#/$defs/auEffect" } } } } }
       }
     },
     {
@@ -135,7 +138,7 @@
               "required": ["type", "subtype", "manufacturer"],
               "additionalProperties": false,
               "properties": {
-                "type": { "enum": ["aufx", "aumu", "aumi"], "description": "Follows plugin.kind." },
+                "type": { "enum": ["aufx", "aumf", "aumu", "aumi"], "description": "Follows plugin.kind. An effect with a MIDI input is aumf." },
                 "subtype": { "type": "string", "pattern": "^[ -~]{4}$" },
                 "manufacturer": {
                   "description": "Four ASCII characters with an uppercase letter. Apple reserves all-lowercase codes.",
@@ -171,12 +174,13 @@
         }
       },
       "oneOf": [
-        { "properties": { "kind": { "const": "effect" }, "formats": { "$ref": "#/$defs/auEffect" } } },
+        { "properties": { "kind": { "const": "effect" } } },
         { "properties": { "kind": { "const": "instrument" }, "formats": { "$ref": "#/$defs/auInstrument" } } },
         { "properties": { "kind": { "const": "midi" }, "formats": { "$ref": "#/$defs/auMidi" } } }
       ]
     },
     "auEffect": { "properties": { "au": { "properties": { "type": { "const": "aufx" } } } } },
+    "auMusicEffect": { "properties": { "au": { "properties": { "type": { "const": "aumf" } } } } },
     "auInstrument": { "properties": { "au": { "properties": { "type": { "const": "aumu" } } } } },
     "auMidi": { "properties": { "au": { "properties": { "type": { "const": "aumi" } } } } },
 

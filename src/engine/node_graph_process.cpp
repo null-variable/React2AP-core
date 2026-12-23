@@ -108,8 +108,16 @@ bool NodeGraph::isSwitching() const {
 }
 
 void NodeGraph::run(int frames) {
-    for (auto& n : nodes)
-        if (!n.isInput()) processNode(n, frames);
+    for (auto& n : nodes) {
+        if (n.isInput()) continue;
+        if (n.isMidiBus) {
+            n.midi.clear();
+            for (const size_t source : n.midiSources)
+                for (const auto& event : nodes[source].midi) insertInOrder(n.midi, event);
+            continue;
+        }
+        processNode(n, frames);
+    }
 }
 
 void NodeGraph::silenceOutputs(RuntimeNode& n) const {
