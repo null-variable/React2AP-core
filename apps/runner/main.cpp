@@ -13,11 +13,7 @@ using namespace react2ap;
 namespace {
 
 int report(const std::vector<GraphError>& errors, int exitCode) {
-    std::string list;
-    for (const auto& error : errors)
-        list += (list.empty() ? "" : ",") + (R"({"code":)" + jsonString(error.code)) + R"(,"path":)" + jsonString(error.path) +
-                R"(,"message":)" + jsonString(error.message) + "}";
-    std::cout << R"({"errors":[)" << list << "]}\n";
+    std::cout << errorsToJson(errors) << "\n";
     return exitCode;
 }
 

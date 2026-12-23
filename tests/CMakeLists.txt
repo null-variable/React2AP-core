@@ -23,6 +23,7 @@ add_executable(react2ap_tests
   catalog_test.cpp
   checksum_test.cpp
   clap_test.cpp
+  devhost_test.cpp
   engine_test.cpp
   filter_design_test.cpp
   graph_test.cpp
@@ -39,7 +40,7 @@ add_executable(react2ap_tests
   versions_test.cpp
   vst3_test.cpp
 )
-target_link_libraries(react2ap_tests PRIVATE react2ap_rendering react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest
+target_link_libraries(react2ap_tests PRIVATE react2ap_hosting react2ap_rendering react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest
   react2ap_vst3_hosting ${CMAKE_DL_LIBS})
 add_dependencies(react2ap_tests react2ap_clap react2ap_runner react2ap_vst3)
 if(APPLE)

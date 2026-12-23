@@ -160,6 +160,9 @@ struct ParseResult {
 // Reads and fully checks a graph.json document. Never throws on bad input.
 ParseResult parseGraph(std::string_view json);
 
+// {"errors":[{"code":...,"path":...,"message":...}]}, as the programs for the build tool print it.
+std::string errorsToJson(const std::vector<GraphError>& errors);
+
 // FNV-1a 32-bit with the top bit cleared: the initial hostId for a parameter id.
 uint32_t hashHostId(std::string_view id);
 

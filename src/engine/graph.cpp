@@ -887,4 +887,12 @@ uint32_t hashHostId(std::string_view id) {
     return hash & 0x7fffffffu;
 }
 
+std::string errorsToJson(const std::vector<GraphError>& errors) {
+    std::string list;
+    for (const auto& error : errors)
+        list += (list.empty() ? "" : ",") + (R"({"code":)" + jsonString(error.code)) + R"(,"path":)" + jsonString(error.path) +
+                R"(,"message":)" + jsonString(error.message) + "}";
+    return R"({"errors":[)" + list + "]}";
+}
+
 }  // namespace react2ap

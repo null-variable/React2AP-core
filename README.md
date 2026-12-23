@@ -54,6 +54,19 @@ load, also from an earlier version of the plugin, before `resources` and `parame
 
 Exit codes: 0 done, 1 the graph or the job cannot be used, 2 wrong usage, 3 internal error.
 
+## Running a plugin in a window
+
+`react2ap_devhost MyPlugin.clap` shows a plugin's screen in a window and plays it through the default audio
+output. macOS only so far. It runs the `graph.json` and the screen in the bundle on its own engine, and loads
+them again when they change. Parameters with the same name keep their values.
+
+The plugin gets silence, a sine, noise, a repeating audio file or the audio input. The bar above the screen
+also has a transport and turns on a MIDI keyboard on the keys A to ;, with Z and X to change the octave.
+MIDI devices play the plugin too.
+
+It prints a line of JSON for each load: `{"loaded":"<plugin id>"}`, or `{"errors":[...]}` with the plugin
+before still running.
+
 ## License
 
 [Apache-2.0](LICENSE)

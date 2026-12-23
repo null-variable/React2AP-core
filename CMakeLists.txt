@@ -197,6 +197,20 @@ target_link_libraries(react2ap_rendering PUBLIC react2ap_bridge react2ap_engine 
 add_executable(react2ap_runner apps/runner/main.cpp)
 target_link_libraries(react2ap_runner PRIVATE react2ap_rendering)
 
+# Runs a plugin in a window of its own, for `react2ap dev`.
+add_library(react2ap_hosting STATIC apps/devhost/host.cpp)
+target_link_libraries(react2ap_hosting PUBLIC react2ap_plugin)
+if(APPLE)
+  add_executable(react2ap_devhost apps/devhost/audio.cpp apps/devhost/main.mm)
+  set_source_files_properties(apps/devhost/main.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(react2ap_devhost PRIVATE react2ap_hosting
+    "-framework CoreAudio" "-framework CoreFoundation" "-framework CoreMIDI")
+  # The program is a single file, so the reason for using the microphone has to be inside it.
+  set(devhost_info ${PROJECT_SOURCE_DIR}/apps/devhost/Info.plist)
+  target_link_options(react2ap_devhost PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${devhost_info}")
+  set_target_properties(react2ap_devhost PROPERTIES LINK_DEPENDS ${devhost_info})
+endif()
+
 # contracts/blocks.json and contracts/versions.json are generated from the C++ code. Run the
 # update-contracts target after changing it; the tests fail while a committed file is out of date.
 add_executable(react2ap_write_contracts tools/write_contracts.cpp)
