@@ -864,15 +864,6 @@ TEST_CASE("gate opens, holds and closes") {
 
 namespace {
 
-// `turns` is the frequency relative to the sample rate and `phase` is in turns.
-Stereo sine(int length, double turns, double amplitude, double phase = 0) {
-    auto out = constant(length, 0, 0);
-    for (auto& channel : out)
-        for (size_t i = 0; i < channel.size(); ++i)
-            channel[i] = static_cast<float>(amplitude * std::sin(2 * std::numbers::pi * (turns * static_cast<double>(i) + phase)));
-    return out;
-}
-
 Stereo scaled(Stereo audio, float factor) {
     for (auto& channel : audio)
         for (auto& sample : channel) sample *= factor;
@@ -881,14 +872,6 @@ Stereo scaled(Stereo audio, float factor) {
 
 float loudest(const Stereo& audio, size_t from = 0) {
     return largestDifference(audio, constant(static_cast<int>(audio[0].size()), 0, 0), from);
-}
-
-// The amplitude of a sine at `turns` over the last 4800 samples.
-double amplitudeAt(const Channel& channel, double turns) {
-    std::complex<double> sum = 0;
-    for (size_t i = channel.size() - 4800; i < channel.size(); ++i)
-        sum += static_cast<double>(channel[i]) * std::polar(1.0, -2 * std::numbers::pi * turns * static_cast<double>(i));
-    return 2 * std::abs(sum) / 4800;
 }
 
 }  // namespace

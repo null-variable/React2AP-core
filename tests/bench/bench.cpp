@@ -120,8 +120,12 @@ int main() {
         {"delay", "delay", "", 0.3},
         {"chorus, 4 voices", "chorus", R"("voices":{"const":4})", 0.5},
         {"flanger", "flanger", "", 0.3},
+        {"phaser, 12 stages", "phaser", R"("stages":{"const":"12"})", 0.3},
         {"tremolo", "tremolo", "", 0.1},
         {"vibrato", "vibrato", "", 0.3},
+        {"ringMod", "ringMod", "", 0.1},
+        {"freqShift", "freqShift", R"("shift":{"const":100},"feedback":{"const":50})", 0.3},
+        {"rotary", "rotary", "", 0.5},
         {"reverb, hall", "reverb", "", 2},
         {"reverb, spring", "reverb", R"("algorithm":{"const":"spring"})", 2},
         // Runs faster than real time, so this includes waiting for the pool threads.

@@ -54,6 +54,7 @@ add_library(react2ap_engine STATIC
   src/blocks/filter/filter.cpp
   src/blocks/flanger/flanger.cpp
   src/blocks/formantFilter/formantFilter.cpp
+  src/blocks/freqShift/freqShift.cpp
   src/blocks/gain/gain.cpp
   src/blocks/gate/gate.cpp
   src/blocks/lfo/lfo.cpp
@@ -65,9 +66,12 @@ add_library(react2ap_engine STATIC
   src/blocks/mix/mix.cpp
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp
+  src/blocks/phaser/phaser.cpp
   src/blocks/polarity/polarity.cpp
   src/blocks/random/random.cpp
   src/blocks/reverb/reverb.cpp
+  src/blocks/ringMod/ringMod.cpp
+  src/blocks/rotary/rotary.cpp
   src/blocks/saturator/saturator.cpp
   src/blocks/scope/scope.cpp
   src/blocks/select/select.cpp

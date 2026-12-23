@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dsp/aligned_buffer.h"
+#include "dsp/halfband_design.h"
 #include "dsp/kaiser.h"
 
 namespace react2ap {
@@ -112,34 +113,13 @@ private:
         }
     };
 
-    // An elliptic half-band filter, after Valenzuela and Constantinides, "Digital signal processing
-    // schemes for efficient interpolation and decimation" (1983).
     void designAllpasses(double transition) {
-        const double root = std::tan((1 - 2 * transition) * std::numbers::pi / 4);
-        const double k = root * root;
-        const double kk = std::pow(1 - k * k, 0.25);
-        const double e = 0.5 * (1 - kk) / (1 + kk);
-        const double e4 = e * e * e * e;
-        const double q = e * (1 + e4 * (2 + e4 * (15 + 150 * e4)));
-        const double power = std::pow(10, -allpassAttenuation / 10);
-        const double a = power / (1 - power);
-        int order = static_cast<int>(std::ceil(std::log(a * a / 16) / std::log(q)));
-        order = std::max(5, order + 1 - order % 2);  // Odd, with an all-pass in each path.
-
+        const auto coefficients = designHalfbandAllpasses(transition, allpassAttenuation);
         double slowest = 0;
         roundTrip = 0;
-        for (int c = 1; c <= (order - 1) / 2; ++c) {
-            const double angle = c * std::numbers::pi / order;
-            double above = 0, below = 0.5;
-            for (int i = 0; i < 16; ++i) {
-                const double sign = i % 2 == 0 ? 1 : -1;
-                above += sign * std::pow(q, i * (i + 1)) * std::sin((2 * i + 1) * angle);
-                if (i > 0) below += sign * std::pow(q, i * i) * std::cos(2 * i * angle);
-            }
-            const double w = std::pow(q, 0.25) * above / below;
-            const double x = std::sqrt((1 - w * w * k) * (1 - w * w / k)) / (1 + w * w);
-            const double coefficient = (1 - x) / (1 + x);
-            paths[c % 2 == 1 ? 0 : 1].allpasses.push_back(static_cast<float>(coefficient));
+        for (size_t i = 0; i < coefficients.size(); ++i) {
+            const double coefficient = coefficients[i];
+            paths[i % 2].allpasses.push_back(static_cast<float>(coefficient));
             roundTrip += 2 * (1 - coefficient) / (1 + coefficient);
             slowest = std::max(slowest, coefficient);
         }

@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -91,6 +93,23 @@ inline Stereo impulse(int length) {
     auto out = constant(length, 0, 0);
     out[0][0] = out[1][0] = 1;
     return out;
+}
+
+// `turns` is the frequency relative to the sample rate and `phase` is in turns.
+inline Stereo sine(int length, double turns, double amplitude, double phase = 0) {
+    auto out = constant(length, 0, 0);
+    for (auto& channel : out)
+        for (size_t i = 0; i < channel.size(); ++i)
+            channel[i] = static_cast<float>(amplitude * std::sin(2 * std::numbers::pi * (turns * static_cast<double>(i) + phase)));
+    return out;
+}
+
+// The amplitude of a sine at `turns` over the last 4800 samples.
+inline double amplitudeAt(const Channel& channel, double turns) {
+    std::complex<double> sum = 0;
+    for (size_t i = channel.size() - 4800; i < channel.size(); ++i)
+        sum += static_cast<double>(channel[i]) * std::polar(1.0, -2 * std::numbers::pi * turns * static_cast<double>(i));
+    return 2 * std::abs(sum) / 4800;
 }
 
 inline Stereo delayed(const Stereo& input, int samples) {

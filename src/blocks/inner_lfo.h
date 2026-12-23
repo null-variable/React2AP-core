@@ -21,6 +21,12 @@ struct MovingValues {
     }
 };
 
+inline bool hasSound(const AudioView& input, int first, int count) {
+    for (int i = first; i < first + count; ++i)
+        if (std::max(std::fabs(input.channels[0][i]), std::fabs(input.channels[1][i])) >= silenceLevel) return true;
+    return false;
+}
+
 class InnerLfo {
 public:
     explicit InnerLfo(const Setting& rateSetting) : rate(rateSetting) {}
@@ -54,12 +60,6 @@ public:
     }
 
 private:
-    static bool hasSound(const AudioView& input, int first, int count) {
-        for (int i = first; i < first + count; ++i)
-            if (std::max(std::fabs(input.channels[0][i]), std::fabs(input.channels[1][i])) >= silenceLevel) return true;
-        return false;
-    }
-
     const Setting& rate;
     double interval = 0;  // Seconds between grid points.
     double position = 0;  // In periods, at the end of the current segment.

@@ -648,6 +648,22 @@
       "tail": "settings",
       "channels": "stereo"
     },
+    "phaser": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "rate": { "kind": "float", "unit": "Hz", "min": 0.01, "max": 10, "default": 0.4, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "frequency": { "kind": "float", "unit": "Hz", "min": 50, "max": 10000, "default": 800, "scale": { "kind": "log" }, "accepts": ["const", "param", "mod"] },
+        "depth": { "kind": "float", "unit": null, "min": 0, "max": 4, "default": 1.5, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "stages": { "kind": "choice", "options": ["2", "4", "6", "8", "12"], "default": "4", "accepts": ["const", "param"] },
+        "feedback": { "kind": "float", "unit": "%", "min": -95, "max": 95, "default": 30, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "spread": { "kind": "float", "unit": null, "min": 0, "max": 180, "default": 90, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "mix": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "settings",
+      "channels": "stereo"
+    },
     "tremolo": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },
@@ -671,6 +687,43 @@
       "latency": "none",
       "tail": "settings",
       "channels": "same"
+    },
+    "ringMod": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "frequency": { "kind": "float", "unit": "Hz", "min": 0.1, "max": 10000, "default": 440, "scale": { "kind": "log" }, "accepts": ["const", "param", "mod"] },
+        "mix": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "same"
+    },
+    "freqShift": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "shift": { "kind": "float", "unit": "Hz", "min": -5000, "max": 5000, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "feedback": { "kind": "float", "unit": "%", "min": 0, "max": 95, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "mix": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "settings",
+      "channels": "same"
+    },
+    "rotary": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "speed": { "kind": "choice", "options": ["stop", "slow", "fast"], "default": "slow", "accepts": ["const", "param"] },
+        "acceleration": { "kind": "float", "unit": "%", "min": 25, "max": 400, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "balance": { "kind": "float", "unit": "%", "min": -100, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "distance": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "mix": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "settings",
+      "channels": "stereo"
     },
     "reverb": {
       "versions": [1],

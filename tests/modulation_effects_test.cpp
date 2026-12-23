@@ -1,7 +1,10 @@
 // The effects with an LFO inside.
 #include <algorithm>
 #include <cmath>
+#include <numbers>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "rendering.h"
 
@@ -76,7 +79,7 @@ TEST_CASE("the LFO inside an effect follows the song position while the host pla
 
 TEST_CASE("the LFO inside an effect starts with the first sound") {
     const auto input = noise(12000);
-    for (const char* type : {"chorus", "flanger", "tremolo", "vibrato"}) {
+    for (const char* type : {"chorus", "flanger", "phaser", "tremolo", "vibrato", "rotary"}) {
         CAPTURE(type);
         const auto d = chain(type, "");
         CHECK(largestDifference(render(d, delayed(input, 1600)), delayed(render(d, input), 1600)) == 0);
@@ -158,4 +161,126 @@ TEST_CASE("flanger repeats and moves its delay upwards") {
         CHECK(least == doctest::Approx(48).epsilon(0.002));
         CHECK(most == doctest::Approx(192).epsilon(0.002));
     }
+}
+
+TEST_CASE("the carrier of an effect starts with the first sound") {
+    const auto input = noise(12000);
+    for (const auto& d : {chain("ringMod", ""), chain("freqShift", R"("shift":{"const":300})")})
+        CHECK(largestDifference(render(d, delayed(input, 1605)), delayed(render(d, input), 1605)) == 0);
+}
+
+TEST_CASE("phaser cancels the frequencies its stages turn around") {
+    const auto level = [](const std::string& more, double hz) {
+        const auto d = chain("phaser", R"("depth":{"const":0},"frequency":{"const":1000},)" + more);
+        return amplitudeAt(render(d, sine(24000, hz / 48000, 0.5))[0], hz / 48000) / 0.5;
+    };
+    const std::string two = R"("stages":{"const":"2"},"feedback":{"const":0})";
+    CHECK(level(two, 1000) < 0.001);
+    CHECK(level(two, 50) > 0.98);
+    // Four stages turn by half a period where each turns by 45 degrees, and by a whole one at the centre.
+    const std::string four = R"("stages":{"const":"4"},"feedback":{"const":0})";
+    CHECK(level(four, 1000) == doctest::Approx(1).epsilon(0.001));
+    const double lower = std::atan(std::tan(std::numbers::pi / 48) * std::tan(std::numbers::pi / 8)) * 48000 / std::numbers::pi;
+    CHECK(level(four, std::round(lower / 10) * 10) < 0.02);
+    // The stages alone only turn the phase.
+    for (const double hz : {100.0, 1000.0, 9000.0})
+        CHECK(level(R"("stages":{"const":"12"},"feedback":{"const":0},"mix":{"const":100})", hz) == doctest::Approx(1).epsilon(0.001));
+}
+
+TEST_CASE("phaser sweeps by its depth in octaves, apart by its spread") {
+    const auto d = chain("phaser", R"("rate":{"const":0.1},"frequency":{"const":1000},"depth":{"const":1},"stages":{"const":"2"},)"
+                                   R"("feedback":{"const":0},"spread":{"const":180})");
+    // The end of the sound lies around a quarter of the period, where the left side is highest.
+    const auto high = render(d, sine(122400, 2000.0 / 48000, 0.5));
+    CHECK(amplitudeAt(high[0], 2000.0 / 48000) < 0.005);
+    CHECK(amplitudeAt(high[1], 2000.0 / 48000) > 0.1);
+    const auto low = render(d, sine(122400, 500.0 / 48000, 0.5));
+    CHECK(amplitudeAt(low[0], 500.0 / 48000) > 0.1);
+    CHECK(amplitudeAt(low[1], 500.0 / 48000) < 0.005);
+}
+
+TEST_CASE("phaser changes its stages without a click") {
+    const auto d = chain("phaser", R"("depth":{"const":0},"stages":{"param":"stages"})",
+                         choiceParam("stages", R"("2","4","6","8","12")", "4"));
+    const auto input = sine(24000, 200.0 / 48000, 0.5);
+    const auto out = render(d, input, 512, {{8000, "stages", 4}, {16000, "stages", 0}});
+    CHECK(largestStep(out[0]) < 2 * largestStep(input[0]));
+}
+
+TEST_CASE("ringMod multiplies by a sine") {
+    // One period lasts 9600 samples.
+    const auto carrier = render(chain("ringMod", R"("frequency":{"const":5})"), constant(9600, 1, 1));
+    CHECK(std::fabs(carrier[0][0]) < 1e-6f);
+    CHECK(carrier[0][2400] == doctest::Approx(1));
+    CHECK(carrier[1][7200] == doctest::Approx(-1));
+    const auto half = render(chain("ringMod", R"("frequency":{"const":5},"mix":{"const":50})"), constant(9600, 1, 1));
+    CHECK(half[0][0] == doctest::Approx(0.5));
+    CHECK(std::fabs(half[0][7200]) < 1e-5f);
+
+    const auto out = render(chain("ringMod", ""), sine(24000, 1000.0 / 48000, 0.5));
+    CHECK(amplitudeAt(out[0], 560.0 / 48000) == doctest::Approx(0.25).epsilon(0.001));
+    CHECK(amplitudeAt(out[0], 1440.0 / 48000) == doctest::Approx(0.25).epsilon(0.001));
+    CHECK(amplitudeAt(out[0], 1000.0 / 48000) < 1e-4);
+}
+
+TEST_CASE("freqShift moves every frequency by the same distance, with the other sideband below -60 dB") {
+    for (const double shift : {500.0, -500.0})
+        for (const double hz : {40.0, 100.0, 1000.0, 10000.0, 20000.0}) {
+            CAPTURE(shift);
+            CAPTURE(hz);
+            const auto d = chain("freqShift", R"("shift":{"const":)" + std::to_string(shift) + "}");
+            const auto out = render(d, sine(48000, hz / 48000, 0.5));
+            CHECK(amplitudeAt(out[0], std::fabs(hz + shift) / 48000) == doctest::Approx(0.5).epsilon(0.002));
+            CHECK(amplitudeAt(out[0], std::fabs(hz - shift) / 48000) < 0.0005);
+        }
+}
+
+TEST_CASE("freqShift moves its feedback further each time") {
+    const auto out = render(chain("freqShift", R"("shift":{"const":500},"feedback":{"const":50})"), sine(48000, 1000.0 / 48000, 0.5));
+    CHECK(amplitudeAt(out[0], 1500.0 / 48000) == doctest::Approx(0.5).epsilon(0.01));
+    CHECK(amplitudeAt(out[0], 2000.0 / 48000) == doctest::Approx(0.25).epsilon(0.01));
+    CHECK(amplitudeAt(out[0], 2500.0 / 48000) == doctest::Approx(0.125).epsilon(0.01));
+}
+
+TEST_CASE("rotary splits the sound between the horn and the drum") {
+    // The standing rotors point at the left microphone.
+    const auto levels = [](const std::string& balance, double hz) {
+        const auto out = render(chain("rotary", R"("speed":{"const":"stop"},"balance":{"const":)" + balance + "}"), sine(24000, hz / 48000, 0.5));
+        return std::pair{amplitudeAt(out[0], hz / 48000) / 0.5, amplitudeAt(out[1], hz / 48000) / 0.5};
+    };
+    CHECK(levels("100", 8000).first == doctest::Approx(1).epsilon(0.01));
+    CHECK(levels("100", 8000).second < 0.6);  // From the side the horn is quieter and darker.
+    CHECK(levels("100", 100).first < 0.001);
+    CHECK(levels("-100", 100).first == doctest::Approx(1).epsilon(0.01));
+    CHECK(levels("-100", 8000).first < 0.001);
+}
+
+TEST_CASE("rotary turns the level less from further away, a quarter turn apart") {
+    // A constant input only comes out of the drum, which takes 68571 samples to turn once.
+    const auto turned = [](const std::string& distance) {
+        return render(chain("rotary", R"("distance":{"const":)" + distance + "}"), constant(72000, 1, 1));
+    };
+    const auto near = turned("0"), far = turned("100");
+    CHECK(near[0][34286] == doctest::Approx(0.5).epsilon(0.002));
+    CHECK(near[1][17143] == doctest::Approx(0.5).epsilon(0.002));
+    CHECK(near[0][68571] == doctest::Approx(1).epsilon(0.002));
+    CHECK(far[0][34286] == doctest::Approx(0.85).epsilon(0.002));
+}
+
+TEST_CASE("rotary speeds up over seconds") {
+    // How long the first full turn of the drum after `from` takes.
+    const auto turn = [](const std::string& acceleration, size_t from) {
+        const auto d = chain("rotary", R"("speed":{"param":"speed"},"acceleration":{"const":)" + acceleration + "}",
+                             choiceParam("speed", R"("stop","slow","fast")", "slow"));
+        const auto out = render(d, constant(288000, 1, 1), 512, {{48000, "speed", 2}});
+        std::vector<size_t> rises;
+        for (size_t i = from; i < out[0].size() && rises.size() < 2; ++i)
+            if (out[0][i - 1] < 0.8375f && out[0][i] >= 0.8375f) rises.push_back(i);
+        REQUIRE(rises.size() == 2);
+        return static_cast<double>(rises[1] - rises[0]);
+    };
+    const double fast = 48000 / 5.7;
+    CHECK(turn("400", 100000) == doctest::Approx(fast).epsilon(0.005));  // After one second.
+    CHECK(turn("100", 100000) > 1.5 * fast);
+    CHECK(turn("100", 244000) == doctest::Approx(fast).epsilon(0.005));  // After four.
 }
