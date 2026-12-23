@@ -49,6 +49,9 @@ fs::path userPresetFolder(const PluginInfo& plugin) {
     if (!home || !*home) return {};
     const auto vendor = fromUtf8(toFolderName(plugin.vendor)), name = fromUtf8(toFolderName(plugin.name));
 #if defined(__APPLE__)
+    // The container's Library/Audio is a link to the user's own folder, where a sandbox may not write.
+    if (std::getenv("APP_SANDBOX_CONTAINER_ID"))
+        return fs::path(home) / "Library" / "Application Support" / vendor / name / "Presets";
     return fs::path(home) / "Library" / "Audio" / "Presets" / vendor / name;
 #else
     return fs::path(home) / ".local" / "share" / vendor / name / "presets";

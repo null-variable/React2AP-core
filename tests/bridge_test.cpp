@@ -1,6 +1,7 @@
 #include "bridge/bridge.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -738,3 +739,17 @@ TEST_CASE("a restored state makes a new hello") {
     CHECK(textOf(event["name"]) == "state.restoreFailed");
     CHECK(textOf(event["data"]["message"]) == "The file is damaged");
 }
+
+#if defined(__APPLE__)
+TEST_CASE("a sandboxed plugin keeps its presets in its container") {
+    PluginInfo plugin;
+    plugin.vendor = "Vendor";
+    plugin.name = "A/B";
+    const std::filesystem::path home = std::getenv("HOME");
+    CHECK(userPresetFolder(plugin) == home / "Library/Audio/Presets/Vendor/A_B");
+    setenv("APP_SANDBOX_CONTAINER_ID", "com.vendor.test", 1);
+    const auto folder = userPresetFolder(plugin);
+    unsetenv("APP_SANDBOX_CONTAINER_ID");
+    CHECK(folder == home / "Library/Application Support/Vendor/A_B/Presets");
+}
+#endif
