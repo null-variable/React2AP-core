@@ -42,6 +42,7 @@ add_executable(react2ap_tests
   session_test.cpp
   state_test.cpp
   versions_test.cpp
+  vocoder_test.cpp
   voices_test.cpp
   vst3_test.cpp
   wavetable_test.cpp

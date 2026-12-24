@@ -551,6 +551,15 @@ std::vector<BlockSpec> makeCatalog() {
                        "velocity", C)}),
 
         // H. Pitch and spectrum
+        withSidechain(block("vocoder", {choice("bands", {"8", "16", "24", "32", "40"}, "16", C),
+                                        logNumber("lowFrequency", "Hz", 40, 1000, 100, C),
+                                        logNumber("highFrequency", "Hz", 2000, 16000, 8000, C),
+                                        number("width", "%", 25, 200, 100, CPM),
+                                        number("formant", "semitones", -24, 24, 0, CPM),
+                                        logNumber("attack", "ms", 0.1, 500, 5, CPM),
+                                        logNumber("release", "ms", 1, 5000, 50, CPM),
+                                        number("sibilance", "%", 0, 100, 20, CPM)},
+                            TailKind::settings)),
         listener(block("pitchDetect",
                        {choice("source", {"pitch", "confidence"}, "pitch", C), choice("range", {"low", "mid", "high"}, "mid", C),
                         number("threshold", "%", 0, 100, 80, CP), number("glide", "ms", 0, 500, 10, CP)}),

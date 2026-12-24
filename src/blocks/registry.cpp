@@ -65,6 +65,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"velocityCurve", makeVelocityCurve},
         {"vibrato", makeVibrato},
         {"voice", makeVoice},
+        {"vocoder", makeVocoder},
         {"voices", makeVoices},
         {"waveshaper", makeWaveshaper},
         {"wavetable", makeWavetable},

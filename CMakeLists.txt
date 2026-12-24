@@ -92,6 +92,7 @@ add_library(react2ap_engine STATIC
   src/blocks/velocityCurve/velocityCurve.cpp
   src/blocks/vibrato/vibrato.cpp
   src/blocks/voice/voice.cpp
+  src/blocks/vocoder/vocoder.cpp
   src/blocks/voices/voices.cpp
   src/blocks/waveshaper/waveshaper.cpp
   src/blocks/wavetable/wavetable.cpp

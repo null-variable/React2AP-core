@@ -932,6 +932,23 @@
       "channels": "none",
       "modSource": "bipolar"
     },
+    "vocoder": {
+      "versions": [1],
+      "ports": { "in": "audio", "sidechain": "audio", "out": "audio" },
+      "settings": {
+        "bands": { "kind": "choice", "options": ["8", "16", "24", "32", "40"], "default": "16", "accepts": ["const"] },
+        "lowFrequency": { "kind": "float", "unit": "Hz", "min": 40, "max": 1000, "default": 100, "scale": { "kind": "log" }, "accepts": ["const"] },
+        "highFrequency": { "kind": "float", "unit": "Hz", "min": 2000, "max": 16000, "default": 8000, "scale": { "kind": "log" }, "accepts": ["const"] },
+        "width": { "kind": "float", "unit": "%", "min": 25, "max": 200, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "formant": { "kind": "float", "unit": "semitones", "min": -24, "max": 24, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "attack": { "kind": "float", "unit": "ms", "min": 0.1, "max": 500, "default": 5, "scale": { "kind": "log" }, "accepts": ["const", "param", "mod"] },
+        "release": { "kind": "float", "unit": "ms", "min": 1, "max": 5000, "default": 50, "scale": { "kind": "log" }, "accepts": ["const", "param", "mod"] },
+        "sibilance": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 20, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "settings",
+      "channels": "same"
+    },
     "pitchDetect": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },
