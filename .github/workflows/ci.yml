@@ -27,7 +27,7 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
-      # The runners are shared virtual M1s, on which the same commit has cost up to 1.7 times as much in another run.
+      # The runners are shared virtual M1s, on which the same commit has cost up to 2.4 times as much in another run.
       # So only a block far over its budget fails. The log marks every block over it.
       - name: Check the performance budgets
         if: runner.os == 'macOS' && matrix.preset == 'release'
