@@ -29,7 +29,13 @@ thread_local IFileOpenDialog* openDialog = nullptr;
 thread_local Shared* openShared = nullptr;
 
 void CALLBACK closeWhenAsked(HWND, UINT, UINT_PTR, DWORD) {
-    if (openDialog && openShared->closing) openDialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
+    if (!openDialog || !openShared->closing) return;
+    // Its method Close() reports success from here, but leaves the dialog open. So this presses Cancel.
+    IOleWindow* shown = nullptr;
+    HWND window = nullptr;
+    if (FAILED(openDialog->QueryInterface(IID_PPV_ARGS(&shown)))) return;
+    if (SUCCEEDED(shown->GetWindow(&window)) && window) PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
+    shown->Release();
 }
 
 std::optional<std::filesystem::path> ask(const std::wstring& pattern, HWND owner, Shared& shared) {

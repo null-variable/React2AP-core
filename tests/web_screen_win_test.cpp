@@ -1,9 +1,6 @@
 // Opens the window of the built plugin with a real page in it.
-#include <atomic>
 #include <fstream>
-#include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "clap_host.h"
@@ -11,17 +8,15 @@
 #include "formats/clap_plugin.h"
 #include "screen_page.h"
 
-#include <shobjidl.h>
-
 using namespace react2ap;
 using namespace react2ap::test;
 
 namespace {
 
-// Handles messages until `isDone`, for 30 seconds at most by default.
+// Handles messages until `isDone`, for 30 seconds at most.
 template <typename Done>
-bool runUntil(Done&& isDone, ULONGLONG seconds = 30) {
-    for (const auto end = GetTickCount64() + seconds * 1000; GetTickCount64() < end;) {
+bool runUntil(Done&& isDone) {
+    for (const auto end = GetTickCount64() + 30000; GetTickCount64() < end;) {
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);
@@ -82,21 +77,6 @@ HWND findDialog() {
     return found;
 }
 
-// The windows of this process, to tell why a dialog was not found.
-std::string listWindows() {
-    std::string list;
-    EnumWindows([](HWND window, LPARAM result) -> BOOL {
-        DWORD process = 0;
-        char name[64]{};
-        GetWindowThreadProcessId(window, &process);
-        GetClassNameA(window, name, 64);
-        if (process == GetCurrentProcessId())
-            *reinterpret_cast<std::string*>(result) += std::string(name) + (IsWindowVisible(window) ? " (visible), " : ", ");
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&list));
-    return list;
-}
-
 }  // namespace
 
 TEST_CASE("the plugin's window shows its page on Windows") {
@@ -144,6 +124,8 @@ TEST_CASE("the plugin opens and closes the file dialog of Windows") {
     Window window(host);
     const auto* calls = host.extension<ScreenExtension>(screenExtension);
     REQUIRE(window.open());
+    // The page connects once it has loaded, which would end the calls below.
+    REQUIRE(runUntil([&] { return host.save().find("done|") != std::string::npos; }));
     std::vector<std::string> answers;
     REQUIRE(calls->open(host.plugin, &answers, [](void* context, const char* text, size_t size) {
         static_cast<std::vector<std::string>*>(context)->emplace_back(text, size);
@@ -159,100 +141,16 @@ TEST_CASE("the plugin opens and closes the file dialog of Windows") {
     };
     say(R"({"v":1,"t":"ready","protocol":"1.0","sdk":"1.0.0"})");
 
-    const auto seen = [&] {
-        std::string text = "windows: " + listWindows() + "answers:";
-        for (const auto& answer : answers) text += " " + answer.substr(0, 200);
-        return text;
-    };
-
-    // How long each step takes, and whether the thread of the dialog handles messages.
-    const auto begin = GetTickCount64();
-    const auto log = [&](const std::string& step) {
-        const HWND dialog = findDialog();
-        DWORD_PTR result = 0;
-        const bool answers = dialog && SendMessageTimeoutW(dialog, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &result) != 0;
-        const std::string text = step + " after " + std::to_string(GetTickCount64() - begin) + " ms, dialog " +
-                                 (dialog ? "open" : "closed") + (answers ? ", answers: " : ", no answer: ") + seen();
-        MESSAGE(text);
-    };
-
     choose(1);
-    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 20), seen());
-    log("shown");
+    REQUIRE(runUntil([] { return findDialog() != nullptr; }));
     PostMessageW(findDialog(), WM_COMMAND, IDCANCEL, 0);
-    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }, 20));
-    log("cancelled");
+    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }));
     CHECK(runUntil([] { return findDialog() == nullptr; }));
 
     // Closing the window closes the dialog, and nobody gets an answer.
     choose(2);
-    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 20), seen());
-    log("shown again");
+    REQUIRE(runUntil([] { return findDialog() != nullptr; }));
     window.gui->destroy(host.plugin);
-    CHECK(runUntil([] { return findDialog() == nullptr; }, 20));
-    log("closed");
+    CHECK(runUntil([] { return findDialog() == nullptr; }));
     CHECK(!has(R"("req":2)"));
-}
-
-// Only to find out what closes a dialog: with and without an owner, by its method and by its button.
-namespace {
-
-struct Probe {
-    std::atomic<bool> returned{false};
-    std::atomic<long> result{0};
-    std::atomic<int> closes{0};
-    std::atomic<long> closeResult{0};
-};
-thread_local IFileOpenDialog* probed = nullptr;
-thread_local Probe* probe = nullptr;
-thread_local bool usesButton = false;
-thread_local ULONGLONG probeStart = 0;
-
-void CALLBACK closeProbed(HWND, UINT, UINT_PTR, DWORD) {
-    if (GetTickCount64() - probeStart < 3000) return;
-    ++probe->closes;
-    if (!usesButton) {
-        probe->closeResult = probed->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
-        return;
-    }
-    IOleWindow* shown = nullptr;
-    HWND window = nullptr;
-    if (SUCCEEDED(probed->QueryInterface(IID_PPV_ARGS(&shown)))) {
-        shown->GetWindow(&window);
-        shown->Release();
-    }
-    probe->closeResult = window && PostMessageW(window, WM_COMMAND, IDCANCEL, 0) ? 0 : -1;
-}
-
-}  // namespace
-
-TEST_CASE("what closes a file dialog") {
-    const HWND parent = CreateWindowExW(0, L"STATIC", L"Owner", WS_OVERLAPPEDWINDOW, 0, 0, 800, 600, nullptr, nullptr, nullptr, nullptr);
-    ShowWindow(parent, SW_SHOWNOACTIVATE);
-    for (const bool hasOwner : {false, true})
-        for (const bool byButton : {false, true}) {
-            const auto shared = std::make_shared<Probe>();
-            const auto begin = GetTickCount64();
-            std::thread([shared, byButton, owner = hasOwner ? parent : nullptr] {
-                (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-                if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&probed)))) {
-                    probe = shared.get();
-                    usesButton = byButton;
-                    probeStart = GetTickCount64();
-                    const auto timer = SetTimer(nullptr, 0, 200, closeProbed);
-                    shared->result = probed->Show(owner);
-                    KillTimer(nullptr, timer);
-                    probed->Release();
-                }
-                CoUninitialize();
-                shared->returned = true;
-            }).detach();
-            const bool returned = runUntil([&] { return shared->returned.load(); }, 15);
-            const std::string text = std::string(hasOwner ? "owner" : "no owner") + (byButton ? ", button" : ", method") +
-                                     (returned ? ": returned after " : ": still open after ") +
-                                     std::to_string(GetTickCount64() - begin) + " ms, result " + std::to_string(shared->result) +
-                                     ", " + std::to_string(shared->closes) + " closes, last " + std::to_string(shared->closeResult);
-            MESSAGE(text);
-        }
-    DestroyWindow(parent);
 }
