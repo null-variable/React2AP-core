@@ -35,6 +35,20 @@ jobs:
           sysctl -n machdep.cpu.brand_string
           ./build/release/tests/react2ap_bench 3
 
+  # Apple's Clang has no RealtimeSanitizer.
+  realtime:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: brew install ninja llvm
+      - name: Build
+        run: |
+          llvm=$(brew --prefix llvm)
+          cmake --preset rtsan -DCMAKE_C_COMPILER=$llvm/bin/clang -DCMAKE_CXX_COMPILER=$llvm/bin/clang++
+          cmake --build --preset rtsan --target react2ap_tests
+      - run: ./build/rtsan/tests/react2ap_tests
+
   windows:
     runs-on: windows-2022
     timeout-minutes: 60

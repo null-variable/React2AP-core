@@ -14,6 +14,7 @@
 #include "engine/graph.h"
 #include "engine/parameters.h"
 #include "engine/stream.h"
+#include "platform/realtime.h"
 
 namespace react2ap {
 
@@ -70,9 +71,9 @@ public:
     void readStreams(double seconds, const std::function<void(const Stream&, const StreamData&)>& receive);
 
     // Audio thread, while active. Forgets all sound, as after activate.
-    void reset();
+    void reset() REACT2AP_REALTIME;
     // Audio thread. Returns true when the host may stop calling until there is input again.
-    bool process(const ProcessData& data);
+    bool process(const ProcessData& data) REACT2AP_REALTIME;
 
     // The most events one process call can send.
     size_t midiOutputCapacity() const;

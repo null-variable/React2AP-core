@@ -6,6 +6,8 @@
 #include <functional>
 #include <memory>
 
+#include "platform/realtime.h"
+
 namespace react2ap {
 
 class RealtimePool;
@@ -27,7 +29,7 @@ public:
 private:
     friend class RealtimePool;
     enum State { idle, queued, running };
-    bool tryRun();
+    bool tryRun() REACT2AP_REALTIME;
 
     std::function<void()> work;
     std::atomic<int> state{idle};

@@ -17,7 +17,15 @@ cmake --build --preset debug
 ```
 
 Presets: `debug`, `asan` (address and undefined behaviour sanitizers), `tsan` (thread
-sanitizer) and `release`.
+sanitizer), `rtsan` (stops when the audio thread allocates, locks or waits) and `release`.
+
+`rtsan` needs Clang 20 or later from LLVM, because Apple's Clang does not have the tool:
+
+```sh
+llvm=$(brew --prefix llvm)
+cmake --preset rtsan -DCMAKE_C_COMPILER=$llvm/bin/clang -DCMAKE_CXX_COMPILER=$llvm/bin/clang++
+cmake --build --preset rtsan
+```
 
 | Target | Use |
 | --- | --- |

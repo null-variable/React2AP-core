@@ -25,6 +25,11 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "REACT2AP_SANITIZE": "thread" }
     },
     {
+      "name": "rtsan",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "REACT2AP_SANITIZE": "realtime" }
+    },
+    {
       "name": "release",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
@@ -39,6 +44,7 @@
     { "name": "debug", "configurePreset": "debug" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "tsan", "configurePreset": "tsan" },
+    { "name": "rtsan", "configurePreset": "rtsan" },
     { "name": "release", "configurePreset": "release" },
     { "name": "package", "configurePreset": "package", "targets": ["engine-package"] }
   ],

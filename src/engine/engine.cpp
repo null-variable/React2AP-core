@@ -308,12 +308,12 @@ bool Engine::setWavetable(std::string_view resource, std::shared_ptr<const Wavet
 
 void Engine::activate(double sampleRate, int maxFrames) { impl->activate(sampleRate, maxFrames); }
 void Engine::deactivate() { impl->deactivate(); }
-void Engine::reset() { impl->reset(); }
+void Engine::reset() REACT2AP_REALTIME { impl->reset(); }
 bool Engine::setSubscribed(std::string_view stream, bool subscribed) { return impl->setSubscribed(stream, subscribed); }
 void Engine::readStreams(double seconds, const std::function<void(const Stream&, const StreamData&)>& receive) {
     impl->readStreams(seconds, receive);
 }
-bool Engine::process(const ProcessData& data) { return impl->process(data); }
+bool Engine::process(const ProcessData& data) REACT2AP_REALTIME { return impl->process(data); }
 size_t Engine::midiOutputCapacity() const {
     size_t capacity = 0;
     for (const auto& n : impl->nodes.all())

@@ -205,6 +205,11 @@ public:
 
 private:
     clap_output_events_t outputEvents() {
+        // Before the call, because the plugin hands over its events on the audio thread.
+        constexpr size_t mostEvents = 8192;
+        sentEvents.reserve(sentEvents.size() + mostEvents);
+        sentValues.reserve(sentValues.size() + mostEvents);
+        midiOut.reserve(midiOut.size() + mostEvents);
         return {this, [](const clap_output_events_t* list, const clap_event_header_t* header) {
                     auto& me = *static_cast<Host*>(list->ctx);
                     if (me.room == 0) return false;

@@ -20,6 +20,7 @@
 #include "formats/edit_queue.h"
 #include "formats/midi_queue.h"
 #include "platform/handoff.h"
+#include "platform/realtime.h"
 #if defined(__APPLE__) || defined(_WIN32)
 #define REACT2AP_HAS_WINDOW 1
 #include "platform/file_dialog.h"
@@ -329,7 +330,7 @@ private:
 
     // ---- Audio
 
-    clap_process_status process(const clap_process_t& data) {
+    clap_process_status process(const clap_process_t& data) REACT2AP_REALTIME {
         if (!engine) {
             silence(data);
             return CLAP_PROCESS_SLEEP;

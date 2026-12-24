@@ -115,7 +115,7 @@ void RealtimeJob::finish() {
     if (!tryRun()) state.wait(running, std::memory_order_acquire);
 }
 
-bool RealtimeJob::tryRun() {
+bool RealtimeJob::tryRun() REACT2AP_REALTIME {
     int expected = queued;
     if (!state.compare_exchange_strong(expected, running, std::memory_order_acquire)) return false;
     work();
