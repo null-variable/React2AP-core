@@ -184,6 +184,15 @@ target_link_libraries(react2ap_vst3 PRIVATE react2ap_wrapped_entry)
 target_add_vst3_wrapper(TARGET react2ap_vst3 OUTPUT_NAME React2AP WINDOWS_FOLDER_VST3 TRUE
   ASSET_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Only the entry points are visible. The C++ library in the plugin must not mix with the one of the DAW.
+  foreach(format clap vst3)
+    set(exports ${PROJECT_SOURCE_DIR}/cmake/exports/${format}.map)
+    target_link_options(react2ap_${format} PRIVATE "LINKER:--version-script=${exports}")
+    set_property(TARGET react2ap_${format} APPEND PROPERTY LINK_DEPENDS ${exports})
+  endforeach()
+endif()
+
 # The same as AUv2. This does not use target_add_auv2_wrapper, which builds the ids of one plugin into
 # the binary. The files in src/formats/auv2 take the place of the ones it generates.
 if(APPLE)
@@ -301,6 +310,14 @@ else()
     OUTPUT_NAME React2AP RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/standalone)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT REACT2AP_SANITIZE)
+  # Inside the binaries, so that they run on systems with an older libstdc++. Not in react2ap_screen: WebKitGTK
+  # brings the libstdc++ of the system into it, and two copies would mix.
+  foreach(target react2ap_app react2ap_clap react2ap_devhost react2ap_runner react2ap_vst3)
+    target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+  endforeach()
+endif()
+
 # contracts/blocks.json and contracts/versions.json are generated from the C++ code. Run the
 # update-contracts target after changing it; the tests fail while a committed file is out of date.
 add_executable(react2ap_write_contracts tools/write_contracts.cpp)
@@ -310,9 +327,7 @@ add_custom_target(update-contracts
   VERBATIM
 )
 
-if(APPLE OR WIN32)
-  include(cmake/package.cmake)
-endif()
+include(cmake/package.cmake)
 
 if(REACT2AP_BUILD_TESTS)
   enable_testing()

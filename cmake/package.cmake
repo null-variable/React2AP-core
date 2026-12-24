@@ -61,6 +61,14 @@ endif()
 file(WRITE ${PROJECT_BINARY_DIR}/NOTICE "${notice}")
 
 set(package ${PROJECT_BINARY_DIR}/package)
+set(programs react2ap_runner react2ap_devhost)
+if(NOT APPLE AND NOT WIN32)
+  list(APPEND programs react2ap_screen)
+endif()
+set(program_files)
+foreach(program ${programs})
+  list(APPEND program_files $<TARGET_FILE:${program}>)
+endforeach()
 set(plugin_targets react2ap_clap react2ap_vst3 react2ap_app)
 set(plugin_folders React2AP.vst3)
 set(plugin_copies)
@@ -78,10 +86,10 @@ endforeach()
 add_custom_target(engine-package
   COMMAND ${CMAKE_COMMAND} -E rm -rf ${package}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${package}/bin ${package}/plugins
-  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:react2ap_runner> $<TARGET_FILE:react2ap_devhost> ${package}/bin
+  COMMAND ${CMAKE_COMMAND} -E copy ${program_files} ${package}/bin
   ${plugin_copies}
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/contracts ${package}/contracts
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_BINARY_DIR}/NOTICE ${PROJECT_SOURCE_DIR}/LICENSE ${package}
-  DEPENDS react2ap_runner react2ap_devhost ${plugin_targets}
+  DEPENDS ${programs} ${plugin_targets}
   VERBATIM
 )

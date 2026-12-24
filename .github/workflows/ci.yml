@@ -183,3 +183,48 @@ jobs:
           name: engine-win32-x64
           path: engine-win32-x64.tar.gz
           if-no-files-found: error
+
+  package-linux:
+    # The oldest system the binaries run on.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CC: gcc-12
+      CXX: g++-12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-12 libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: cmake --preset package
+      - run: cmake --build --preset package
+      - name: Check the contents
+        run: |
+          cd build/package/package
+          find . -type f | sort
+          vst3=plugins/React2AP.vst3/Contents/x86_64-linux/React2AP.so
+          diff <(find bin plugins -type f | sort) <(printf '%s\n' bin/react2ap_devhost bin/react2ap_runner \
+            bin/react2ap_screen plugins/React2AP plugins/React2AP.clap $vst3 | sort)
+          # Only the screen program uses the C++ library of the system.
+          for file in bin/react2ap_devhost bin/react2ap_runner plugins/React2AP plugins/React2AP.clap $vst3; do
+            readelf -d $file > libraries.txt
+            if grep -E 'libstdc|libgcc_s' libraries.txt; then exit 1; fi
+          done
+          rm libraries.txt
+          # A DAW sees nothing but the entry points.
+          diff <(nm -D --defined-only plugins/React2AP.clap | awk '{print $3}') <(echo clap_entry)
+          diff <(nm -D --defined-only $vst3 | awk '{print $3}' | sort) \
+            <(printf '%s\n' GetPluginFactory ModuleEntry ModuleExit | sort)
+      - name: Run the runner
+        timeout-minutes: 5
+        run: |
+          mkdir check
+          cp contracts/fixtures/my-filter/graph.json check/
+          echo '{"graph":"graph.json","output":"out.wav","input":{"signal":"sine","seconds":1}}' > check/job.json
+          build/package/package/bin/react2ap_runner check/job.json
+      - run: tar -czf engine-linux-x64.tar.gz -C build/package package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-linux-x64
+          path: engine-linux-x64.tar.gz
+          if-no-files-found: error

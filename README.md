@@ -51,7 +51,9 @@ There is a fuzz target for each kind of data from outside: `graph`, `message` (f
 ## The engine package
 
 The SDK installs the engine ready built. This makes the contents of that package in `build/package/package`: on macOS
-for Apple silicon and Intel, from macOS 13.3 on, and on Windows for x64:
+for Apple silicon and Intel, from macOS 13.3 on, on Windows for x64, and on Linux for the architecture of the
+computer. The Linux package runs on systems with the glibc of the build system or a newer one, so CI builds it on
+Ubuntu 22.04 (glibc 2.35). It needs GTK 3 and WebKitGTK 4.1 for screens:
 
 ```sh
 cmake --preset package
