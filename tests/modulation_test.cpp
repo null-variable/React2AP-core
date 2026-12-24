@@ -58,10 +58,6 @@ Document gainFromAudio(const std::string& type, const std::string& settings) {
     return d;
 }
 
-MidiEvent midiAt(int time, int status, int first, int second = 0) {
-    return {time, {static_cast<uint8_t>(status), static_cast<uint8_t>(first), static_cast<uint8_t>(second)}};
-}
-
 // The events are in time order.
 Stereo playMidi(const Document& d, const std::vector<MidiEvent>& events, int bufferSize = 512, int length = 9600) {
     const auto engine = makeEngine(d);
@@ -91,15 +87,6 @@ void checkValues(const Stereo& out, const std::vector<std::pair<size_t, double>>
         CAPTURE(point);
         CHECK(std::fabs(lfoValue(out, point) - value) < 1e-4);
     }
-}
-
-std::string codes(const Document& d) {
-    const auto result = parseGraph(d.json());
-    std::set<std::string> unique;
-    for (const auto& e : result.errors) unique.insert(e.code);
-    std::string out;
-    for (const auto& code : unique) out += (out.empty() ? "" : " ") + code;
-    return out;
 }
 
 }  // namespace

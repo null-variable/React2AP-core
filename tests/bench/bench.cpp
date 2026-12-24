@@ -31,6 +31,7 @@ struct Entry {
     std::string stream = "";  // The kind to subscribe to.
     std::string sources = "";  // Modulation source nodes.
     bool listens = false;      // The source l hears the input.
+    int notes = 0;             // How many keys an instrument holds. An effect has none.
 };
 
 std::string eqBands() {
@@ -67,6 +68,10 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     d.nodes = node("n", entry.type, entry.settings) + (entry.sources.empty() ? "" : ",") + entry.sources;
     d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
     if (entry.listens) d.edges += "," + edge("input_main:out", "l:in");
+    if (entry.notes > 0) {
+        d.isInstrument = true;
+        d.edges = edge("input_keys:midiOut", "n:midiIn") + "," + edge("n:out", "output_main:in");
+    }
     d.subgraphs = entry.subgraphs;
     d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
     if (!entry.stream.empty())
@@ -83,6 +88,9 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     engine->setSubscribed("s", !entry.stream.empty());
     engine->activate(sampleRate, bufferSize);
 
+    std::vector<MidiEvent> keys;
+    for (int n = 0; n < entry.notes; ++n) keys.push_back({0, {0x90, static_cast<uint8_t>(40 + 2 * n), 100}});
+
     std::array<std::array<float, bufferSize>, 2> out{};
     double best = 1e9;
     for (int round = 0; round < rounds; ++round) {
@@ -90,7 +98,9 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
         for (int b = 0; b < buffers; ++b) {
             const HostInput in{{input[0].data() + b * bufferSize, input[1].data() + b * bufferSize}};
             const HostOutput output{{out[0].data(), out[1].data()}};
-            engine->process({{&in, 1}, {&output, 1}, {}, bufferSize, 120, false});
+            const std::span<const HostInput> inputs(&in, entry.notes > 0 ? 0 : 1);
+            engine->process({inputs, {&output, 1}, {}, bufferSize, 120, false, std::nullopt, keys});
+            keys.clear();  // They stay down.
         }
         const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - start;
         best = std::min(best, spent.count() * sampleRate / (static_cast<double>(buffers) * bufferSize) * 100);
@@ -143,6 +153,19 @@ int main() {
         {"gain, by an envelopeFollower", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "envelopeFollower"), true},
         {"gain, by a meter", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "meter"), true},
         {"gain, by a correlation", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "correlation"), true},
+        {"oscillator, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
+         subgraph("body", node("o", "oscillator"), edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
+         "", "", false, 16},
+        {"synth, 16 voices", "voices", R"("subgraph":{"const":"body"})", 5,
+         subgraph("body",
+                  node("o", "oscillator") + "," +
+                      node("f", "filter", R"("frequency":{"mod":"a","amount":0.3,"base":{"const":500}})") + "," +
+                      node("g", "gain", R"("db":{"mod":"b","amount":0.1,"base":{"const":-24}})") + "," +
+                      node("a", "envelope") + "," + node("b", "envelope"),
+                  edge("sub_in:midiOut", "o:midiIn") + "," + edge("sub_in:midiOut", "a:midiIn") + "," +
+                      edge("sub_in:midiOut", "b:midiIn") + "," + edge("o:out", "f:in") + "," + edge("f:out", "g:in") + "," +
+                      edge("g:out", "sub_out:in")),
+         "", "", false, 16},
         {"analyzer, idle", "analyzer", "", 0.01},
         {"analyzer, subscribed", "analyzer", "", 0.2, "", "spectrum"},
         {"meter, idle", "meter", "", 0.01},

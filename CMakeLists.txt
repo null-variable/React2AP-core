@@ -64,6 +64,7 @@ add_library(react2ap_engine STATIC
   src/blocks/meter/meter.cpp
   src/blocks/midiSource/midiSource.cpp
   src/blocks/mix/mix.cpp
+  src/blocks/oscillator/oscillator.cpp
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp
   src/blocks/phaser/phaser.cpp
@@ -80,6 +81,8 @@ add_library(react2ap_engine STATIC
   src/blocks/transient/transient.cpp
   src/blocks/tremolo/tremolo.cpp
   src/blocks/vibrato/vibrato.cpp
+  src/blocks/voice/voice.cpp
+  src/blocks/voices/voices.cpp
   src/blocks/waveshaper/waveshaper.cpp
   src/dsp/fft.cpp
   src/engine/catalog.cpp

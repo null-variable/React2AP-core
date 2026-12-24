@@ -9,6 +9,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,20 @@ inline std::unique_ptr<Engine> makeEngine(const Document& document) {
     auto engine = Engine::create(std::move(*parsed.graph), errors);
     REQUIRE(engine);
     return engine;
+}
+
+// The different error codes of the document, in alphabetical order.
+inline std::string codes(const Document& d) {
+    const auto result = parseGraph(d.json());
+    std::set<std::string> unique;
+    for (const auto& e : result.errors) unique.insert(e.code);
+    std::string out;
+    for (const auto& code : unique) out += (out.empty() ? "" : " ") + code;
+    return out;
+}
+
+inline MidiEvent midiAt(int time, int status, int first, int second = 0) {
+    return {time, {static_cast<uint8_t>(status), static_cast<uint8_t>(first), static_cast<uint8_t>(second)}};
 }
 
 inline size_t parameterIndex(const Engine& engine, const std::string& id) {

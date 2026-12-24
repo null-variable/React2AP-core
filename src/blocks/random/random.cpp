@@ -4,6 +4,7 @@
 
 #include "blocks/rate_clock.h"
 #include "blocks/registry.h"
+#include "dsp/random_value.h"
 
 namespace react2ap {
 namespace {
@@ -13,7 +14,10 @@ public:
     explicit Random(const Settings& settings)
         : clock(settings["rate"]), mode(settings["mode"]), seed(static_cast<uint64_t>(settings["seed"].value())) {}
 
-    void prepare(const PrepareInfo&) override { reset(); }
+    void prepare(const PrepareInfo& info) override {
+        voice = info.voice;
+        reset();
+    }
     void reset() override { clock.reset(); }
     void process(const ProcessArgs&) override {}
 
@@ -28,19 +32,16 @@ public:
     }
 
 private:
-    // The value with this number in the sequence of the seed, from -1 to 1. This is SplitMix64, which
-    // needs no state.
+    // The value with this number in the sequence of the seed. Each start of a voice has its own sequence.
     double valueAt(uint64_t number) const {
-        uint64_t bits = ((seed << 40) + number + 1) * 0x9e3779b97f4a7c15u;
-        bits = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9u;
-        bits = (bits ^ (bits >> 27)) * 0x94d049bb133111ebu;
-        bits ^= bits >> 31;
-        return static_cast<double>(bits >> 11) * 0x1p-52 - 1;
+        const uint64_t start = voice ? voice->order * 0xd6e8feb86659fd93u : 0;
+        return randomValue((seed << 40) + number + start);
     }
 
     RateClock clock;
     const Setting& mode;
     const uint64_t seed;
+    const Voice* voice = nullptr;
 };
 
 }  // namespace

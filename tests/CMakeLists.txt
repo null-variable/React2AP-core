@@ -40,6 +40,7 @@ add_executable(react2ap_tests
   session_test.cpp
   state_test.cpp
   versions_test.cpp
+  voices_test.cpp
   vst3_test.cpp
 )
 target_link_libraries(react2ap_tests PRIVATE react2ap_hosting react2ap_rendering react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest

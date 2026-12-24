@@ -38,23 +38,28 @@ inline std::string choiceParam(const std::string& id, const std::string& options
            R"(],"automatable":true,"flags":[]})";
 }
 
-// An effect with a stereo input and output. The bus nodes are added to `nodes`.
+// An effect with a stereo input and output, or an instrument with keys and a stereo output. The bus nodes
+// are added to `nodes`.
 struct Document {
     std::string parameters, nodes, edges, resources, subgraphs, streams, migrations;
     std::string version = "1.0";
     bool hasKeys = false;  // Adds a MIDI input with the node input_keys.
+    bool isInstrument = false;  // Has the MIDI input, but no audio input.
 
     std::string json() const {
-        const auto busNodes = node("input_main", "busIn", R"("bus":{"const":"main"})") + "," +
+        const bool takesMidi = hasKeys || isInstrument;
+        const auto busNodes = (isInstrument ? "" : node("input_main", "busIn", R"("bus":{"const":"main"})") + ",") +
                               node("output_main", "busOut", R"("bus":{"const":"main"})") +
-                              (hasKeys ? "," + node("input_keys", "busIn", R"("bus":{"const":"keys"})") : "");
-        const std::string keys = hasKeys ? R"(,{"id":"keys","direction":"in","kind":"midi","main":false})" : "";
+                              (takesMidi ? "," + node("input_keys", "busIn", R"("bus":{"const":"keys"})") : "");
+        const std::string audioIn =
+            isInstrument ? "" : R"({"id":"main","direction":"in","kind":"audio","channels":2,"main":true},)";
+        const std::string keys = takesMidi ? R"(,{"id":"keys","direction":"in","kind":"midi","main":false})" : "";
         return R"({"irVersion":")" + version + R"(","plugin":{"id":"com.vendor.myfilter","name":"My Filter",
-            "vendor":"Vendor","version":"1.0.0","kind":"effect","sdkVersion":"1.0.0","formats":{
+            "vendor":"Vendor","version":"1.0.0","kind":")" + (isInstrument ? "instrument" : "effect") + R"(","sdkVersion":"1.0.0","formats":{
             "clap":{"id":"com.vendor.myfilter"},"vst3":{"classId":"7B289353544C56E9BFDF9C160A2BDA5A"},
-            "au":{"type":")" + (hasKeys ? "aumf" : "aufx") + R"(","subtype":"Mfl1","manufacturer":"Vndr"}},
+            "au":{"type":")" + (isInstrument ? "aumu" : hasKeys ? "aumf" : "aufx") + R"(","subtype":"Mfl1","manufacturer":"Vndr"}},
             "ui":{"width":640,"height":400,"resizable":true,"aspectRatio":null}},
-            "buses":[{"id":"main","direction":"in","kind":"audio","channels":2,"main":true},
+            "buses":[)" + audioIn + R"(
             {"id":"main","direction":"out","kind":"audio","channels":2,"main":true})" + keys + R"(],
             "parameters":[)" + parameters + R"(],"graph":{"nodes":[)" + busNodes + (nodes.empty() ? "" : ",") + nodes +
                R"(],"edges":[)" + edges + R"(],"resources":[)" + resources + R"(]},"subgraphs":[)" + subgraphs +

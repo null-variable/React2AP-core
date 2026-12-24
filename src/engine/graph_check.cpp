@@ -30,7 +30,12 @@ std::string constString(const Node& node, std::string_view name) {
     return value ? std::get<std::string>(*value) : std::string();
 }
 
-bool usesSubgraph(const Node& node) { return node.type == "oversample" || node.type == "feedback"; }
+bool usesSubgraph(const Node& node) {
+    return node.type == "oversample" || node.type == "feedback" || node.type == "voices";
+}
+
+// Whether the block needs the note of a voice.
+bool needsVoice(const Node& node) { return node.type == "voice" || node.type == "oscillator"; }
 
 class Checker {
 public:
@@ -41,6 +46,7 @@ public:
         for (size_t i = 0; i < graph.subgraphs.size(); ++i)
             checkScope(graph.subgraphs[i].nodes, graph.subgraphs[i].edges, indexPath("subgraphs", i), true);
         checkNesting();
+        checkVoices();
         checkModulation();
         checkFeedback(graph.nodes, "graph");
         for (size_t i = 0; i < graph.subgraphs.size(); ++i)
@@ -193,9 +199,55 @@ private:
             fail("E_SCHEMA", "graph", "More than 4096 nodes once every subgraph is copied into place");
     }
 
-    // ---- Modulation
+    // ---- Voices
 
     using Names = std::unordered_set<std::string>;
+
+    // Adds the subgraphs that the nodes run, at any depth. Those of voices nodes only count when asked for.
+    void collectSubgraphs(const std::vector<Node>& nodes, bool ofVoices, Names& found) const {
+        for (const auto& node : nodes) {
+            if (!usesSubgraph(node) || (node.type == "voices") != ofVoices) continue;
+            const auto* subgraph = graph.findSubgraph(constString(node, "subgraph"));
+            if (subgraph && found.insert(subgraph->id).second) collectSubgraphs(subgraph->nodes, false, found);
+        }
+    }
+
+    void checkVoices() {
+        Names inside, outside;
+        collectSubgraphs(graph.nodes, true, inside);
+        collectSubgraphs(graph.nodes, false, outside);
+
+        const auto check = [&](const std::vector<Node>& nodes, const std::string& path, bool isTop, bool isOutside) {
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                const auto at = indexPath(path + ".nodes", i);
+                if (isOutside && needsVoice(nodes[i]))
+                    fail("E_VOICES", at, nodes[i].type + " only works inside voices");
+                if (nodes[i].type != "voices") continue;
+                if (!isTop) fail("E_VOICES", at, "voices cannot be inside a subgraph");
+                else if (graph.plugin.kind != PluginKind::instrument)
+                    fail("E_VOICES", at, "Only an instrument can have voices");
+                const auto number = [&](const char* name) {
+                    const auto* value = findConst(nodes[i], name);
+                    return std::get<double>(value ? *value : *findBlock("voices")->findSetting(name)->defaultValue);
+                };
+                if (number("unison") > number("count"))
+                    fail("E_RANGE", at + ".settings.unison", "Must not be larger than count");
+            }
+        };
+        check(graph.nodes, "graph", true, true);
+        for (size_t i = 0; i < graph.subgraphs.size(); ++i)
+            check(graph.subgraphs[i].nodes, indexPath("subgraphs", i), false, outside.contains(graph.subgraphs[i].id));
+
+        // The screen could not tell the voices apart.
+        for (size_t i = 0; i < graph.streams.size(); ++i)
+            for (const auto& subgraph : graph.subgraphs)
+                if (inside.contains(subgraph.id) &&
+                    std::any_of(subgraph.nodes.begin(), subgraph.nodes.end(),
+                                [&](const Node& node) { return node.id == graph.streams[i].node; }))
+                    fail("E_VOICES", indexPath("streams", i) + ".node", "Nodes inside voices cannot have a stream");
+    }
+
+    // ---- Modulation
 
     // Calls visit(source id, setting name, index of the source) for every reference of a node.
     template <typename Visit>

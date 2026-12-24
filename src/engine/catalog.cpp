@@ -128,6 +128,28 @@ BlockSpec withMidiInput(BlockSpec b) {
     return b;
 }
 
+BlockSpec voices() {
+    auto b = block("voices", {integer("count", "", 1, 64, 16, C), choice("mode", {"poly", "mono", "legato"}, "poly"),
+                              number("glideMs", "ms", 0, 5000, 0, CP), choice("steal", {"oldest", "quietest"}, "oldest"),
+                              integer("unison", "", 1, 8, 1, C), number("unisonDetune", "cents", 0, 100, 20, CP),
+                              number("unisonSpread", "%", 0, 100, 50, CP), number("bendRange", "semitones", 0, 48, 2, CP),
+                              toggle("mpe", false, C), reference("subgraph", SettingKind::string)},
+                   TailKind::infinite, ChannelRule::stereo);
+    b.ports = {input("midiIn", PortKind::midi), output("out")};
+    return b;
+}
+
+// A block that plays the note of its voice. The settings that all of them share come first.
+BlockSpec soundSource(std::string name, std::vector<SettingSpec> own) {
+    std::vector<SettingSpec> settings{number("transpose", "semitones", -48, 48, 0, CPM),
+                                      number("fine", "cents", -100, 100, 0, CPM), toggle("keyTrack", true),
+                                      number("level", "dB", -120, 12, -12, CPM)};
+    settings.insert(settings.end(), own.begin(), own.end());
+    auto b = block(std::move(name), std::move(settings), TailKind::infinite, ChannelRule::stereo);
+    b.ports = {input("midiIn", PortKind::midi), output("out")};
+    return b;
+}
+
 BlockSpec stepSequencer() {
     constexpr int maxSteps = 32;
     std::vector<SettingSpec> settings{integer("steps", "", 1, maxSteps, 16, C)};
@@ -276,6 +298,7 @@ std::vector<BlockSpec> makeCatalog() {
         block("feedback", {number("amount", "%", -100, 100, 50, CPM), toggle("limit", true),
                            reference("subgraph", SettingKind::string)},
               TailKind::infinite),
+        voices(),
 
         // A. Basics
         block("gain", {number("db", "dB", -120, 24, 0, CPM)}),
@@ -442,6 +465,16 @@ std::vector<BlockSpec> makeCatalog() {
                              {choice("source", {"velocity", "note", "gate", "cc", "aftertouch", "pitchBend"}, "velocity", C),
                               integer("controller", "", 0, 127, 1, CP), integer("channel", "", 0, 16, 0, CP),
                               number("smoothing", "ms", 0, 500, 5, CP)})),
+
+        source("voice", ModSource::bipolar,
+               {choice("source", {"pitch", "velocity", "releaseVelocity", "gate", "pressure", "timbre", "random"},
+                       "velocity", C)}),
+
+        // I. Sound sources
+        soundSource("oscillator", {choice("shape", {"sine", "triangle", "saw", "square"}, "saw"),
+                                   number("pulseWidth", "%", 1, 99, 50, CPM), number("phase", "", 0, 360, 0, CP),
+                                   toggle("randomPhase", false), integer("unison", "", 1, 8, 1, C),
+                                   number("detune", "cents", 0, 100, 20, CPM), number("spread", "%", 0, 100, 50, CPM)}),
 
         // K. Analysis
         block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),

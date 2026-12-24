@@ -37,6 +37,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"meter", makeMeter},
         {"midiSource", makeMidiSource},
         {"mix", makeMix},
+        {"oscillator", makeOscillator},
         {"oversample", makeOversample},
         {"pan", makePan},
         {"phaser", makePhaser},
@@ -53,6 +54,8 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"transient", makeTransient},
         {"tremolo", makeTremolo},
         {"vibrato", makeVibrato},
+        {"voice", makeVoice},
+        {"voices", makeVoices},
         {"waveshaper", makeWaveshaper},
     };
     for (const auto& [name, make] : makers)

@@ -100,7 +100,9 @@ struct RuntimeNode {
     const BlockSpec* spec;
     Settings settings;
     std::vector<Binding> bindings;
-    std::unique_ptr<NodeGraph> subgraph;  // Only for the structure nodes that run one.
+    // Only for the structure nodes that run a subgraph: one copy, or one for each voice.
+    std::vector<std::unique_ptr<NodeGraph>> subgraphs;
+    std::vector<SubgraphRunner*> runners;  // The same copies, as the block sees them.
     std::unique_ptr<Block> block;         // Null for the inputs and outputs of the scope.
     std::unique_ptr<SourceValues> source;  // Only for modulation sources. Those without audio never count as needed.
     size_t bus = 0;  // For bus nodes: the index among the buses of its direction and kind.
@@ -128,6 +130,7 @@ struct RuntimeNode {
     bool alwaysNeeded = false;
     bool needed = false;
     bool running = false;
+    bool started = false;  // Only for generators: the block was reset and has heard all MIDI since then.
     int64_t quietInput = 0;  // Silent samples since the last sound.
     int64_t quietOutput = 0;
     int64_t lastTail = 0;  // The block's tail at the last silent call, 0 after a sound.
@@ -140,6 +143,8 @@ struct RuntimeNode {
     bool isInput() const { return node->type == "busIn"; }
     bool isOutput() const { return node->type == "busOut"; }
     bool canBypass() const { return constantBypass || bypassParameter; }
+    // Whether the block makes sound without an audio input.
+    bool isGenerator() const { return block && !source && inputs.empty(); }
     // Whether something uses the value that the node takes from its audio.
     bool isListening() const { return source && source->used && !inputs.empty(); }
     bool isSilent() const {
@@ -162,6 +167,9 @@ public:
 
     // Only for subgraphs.
     void reset() override { fresh = true; }
+    void restart() override;
+    void setVoice(const Voice* newVoice) override;
+    bool hasEnvelope() const override;
     AudioView process(const AudioView& input, int start, int frames) override;
 
     // ---- For the engine, which runs the top-level graph chunk by chunk
@@ -208,6 +216,8 @@ private:
     void updateNode(RuntimeNode& n, int frames);
     void updateBinding(Binding& binding, int frames);
     void updateSource(RuntimeNode& n, int frames);
+    void updatePitch(int frames);
+    void gatherMidi(RuntimeNode& n) const;
     void sendMidi(RuntimeNode& n, int64_t end) const;
     double parameterAt(size_t parameter, int position) const;
     bool wantsBypass(const RuntimeNode& n) const;
@@ -225,6 +235,8 @@ private:
     std::vector<RuntimeNode> nodes;  // In processing order.
     AlignedBuffer zeros;
     StereoBuffer result;  // Of a subgraph.
+    const Voice* voice = nullptr;  // Only inside voices.
+    Setting pitch;                 // Of the voice, at the grid points of this scope.
     double sampleRate = 48000;
     int maxFrames = 0;
     int channels = 1;     // Of a subgraph's input and output.

@@ -90,6 +90,31 @@ inline void insertInOrder(std::vector<MidiEvent>& events, const MidiEvent& event
     events.insert(place, event);
 }
 
+// The note that one voice plays, for the blocks inside that voice. Changes only between their calls.
+struct Voice {
+    double velocity = 0;
+    double releaseVelocity = 0;
+    double gate = 0;
+    double pressure = 0;
+    double timbre = 0;
+    double random = 0;
+    uint64_t order = 0;  // Counts the starts of all voices, so no two starts share one.
+    std::vector<MidiEvent> midi;  // Their times count from the start of the engine's chunk.
+    // In semitones, as MIDI counts them, at the grid points of the host's sample rate around the call.
+    std::vector<double> pitch{60.0, 60.0};
+    int pitchStart = 0;  // Where the first of them lies, in samples from the grid point at or before the chunk.
+
+    // `position` counts from that grid point too, in samples of a scope that runs `factor` times faster.
+    double pitchAt(int position, int factor) const {
+        const int step = controlInterval * factor;
+        const int distance = position - pitchStart * factor;
+        const auto index = static_cast<size_t>(distance / step);
+        const int rest = distance % step;
+        if (rest == 0) return pitch[index];
+        return pitch[index] + (pitch[index + 1] - pitch[index]) * rest / step;
+    }
+};
+
 // The nodes inside a structure block such as oversample or feedback. The block prepares, resets and
 // runs them.
 class SubgraphRunner {
@@ -100,6 +125,12 @@ public:
     // the input passes the delay of that loop, and delays inside get shorter by it where they can.
     virtual void prepare(double sampleRate, int maxFrames, int channels, int loopDelay) = 0;
     virtual void reset() = 0;
+    // Like reset, and starts the modulation sources inside anew.
+    virtual void restart() = 0;
+    // Before prepare: the voice that the nodes inside belong to. Outlives their use.
+    virtual void setVoice(const Voice* voice) = 0;
+    // Whether an envelope inside is in use, which then decides how a released note ends.
+    virtual bool hasEnvelope() const = 0;
     // `start` is ProcessArgs::start in samples of the subgraph. The result has as many channels as
     // prepared and lasts until the next call.
     virtual AudioView process(const AudioView& input, int start, int frames) = 0;
@@ -115,6 +146,8 @@ struct PrepareInfo {
     int outputChannels = 1;
     SubgraphRunner* subgraph = nullptr;  // Only for structure blocks. Outlives the block.
     bool hasSidechain = false;  // Whether anything is connected to the second audio input.
+    std::span<SubgraphRunner* const> voices = {};  // Only for the voices block: one copy for each voice.
+    const Voice* voice = nullptr;  // Only inside a voice. Outlives the block's use.
 };
 
 struct ProcessArgs {
@@ -131,6 +164,8 @@ struct ProcessArgs {
     // Only for modulation sources that listen to audio, while something uses their value. For each
     // segment that starts at a grid point, process puts the value from the signal before it here.
     double* heard = nullptr;
+    std::span<const MidiEvent> midi = {};  // Only for blocks without an audio input. Counts from the first sample.
+    const Setting* pitch = nullptr;  // Only inside a voice: its pitch in semitones.
 
     const OutputView& output() const { return outputs[0]; }
 };
@@ -141,6 +176,7 @@ struct ModPoint {
     int64_t steps = 0;    // Grid points since the last value. 0 at the start, above 1 after a pause.
     double interval = 0;  // Seconds between grid points.
     std::optional<double> beat = std::nullopt;  // The song position. Empty while the host is stopped.
+    double pitch = 60;    // Of the voice, in semitones. Only counts inside one.
 };
 
 class Block {
@@ -162,6 +198,9 @@ public:
     virtual bool usesInput(size_t /*port*/) const { return true; }
     // True while the answer of usesInput may change without a setting changing.
     virtual bool isSwitching() const { return false; }
+
+    // Only for blocks without an audio input: whether they stay silent until the next MIDI event.
+    virtual bool isResting() const { return false; }
 
     // Whether the block only listens. The engine then hands its input on without a copy, and process
     // writes no output.

@@ -48,8 +48,8 @@ template <typename Visit>
 void forEachSourceId(RuntimeNode& n, const Visit& visit) {
     for (const auto& binding : n.bindings)
         for (const auto& modulation : binding.modulations) visit(modulation.id);
-    if (n.subgraph)
-        for (auto& inner : n.subgraph->all()) forEachSourceId(inner, visit);
+    if (!n.subgraphs.empty())  // Every copy refers to the same ones.
+        for (auto& inner : n.subgraphs[0]->all()) forEachSourceId(inner, visit);
 }
 
 }  // namespace
@@ -129,9 +129,14 @@ void NodeGraph::buildNode(const Node& node) {
     n.alwaysNeeded = std::any_of(graph.streams.begin(), graph.streams.end(),
                                  [&](const Stream& stream) { return stream.node == node.id; });
     if (spec.findSetting("subgraph")) {
-        n.subgraph = std::make_unique<NodeGraph>(graph, *graph.findSubgraph(constString(node, "subgraph")), timeline);
+        const auto& subgraph = *graph.findSubgraph(constString(node, "subgraph"));
+        const auto copies = node.type == "voices" ? static_cast<size_t>(n.settings["count"].value()) : 1;
+        for (size_t i = 0; i < copies; ++i) {
+            n.subgraphs.push_back(std::make_unique<NodeGraph>(graph, subgraph, timeline));
+            n.runners.push_back(n.subgraphs.back().get());
+        }
         // A stream inside keeps the whole subgraph running.
-        for (const auto& inner : n.subgraph->nodes) n.alwaysNeeded |= inner.alwaysNeeded && !inner.isOutput();
+        for (const auto& inner : n.subgraphs[0]->nodes) n.alwaysNeeded |= inner.alwaysNeeded && !inner.isOutput();
     }
     n.block = createBlock(node.type, n.settings);
     if (spec.modSource != ModSource::none) {
@@ -243,7 +248,7 @@ void NodeGraph::connect(const std::vector<Edge>& edges) {
         else target.midiSources.push_back(byId.at(edge.from.node));
     }
     for (auto& n : nodes)
-        if (n.isMidiBus) n.midi.reserve(maxMidiEvents * std::max<size_t>(n.midiSources.size(), 1));
+        if (n.isMidiBus || n.isGenerator()) n.midi.reserve(maxMidiEvents * std::max<size_t>(n.midiSources.size(), 1));
 }
 
 // Puts every node after its sources, those of modulation included, otherwise keeping the order of the file.
@@ -295,7 +300,7 @@ void NodeGraph::linkSources(Reach reach) {
                 source->used = true;
                 modulation.source = source;
             }
-        if (n.subgraph) n.subgraph->linkSources(reach);
+        for (auto& subgraph : n.subgraphs) subgraph->linkSources(reach);
     }
 }
 
@@ -311,7 +316,7 @@ void NodeGraph::findLateNodes() {
         });
         if (n.late && n.source) lateSources.push_back(n.source.get());
         if (n.isListening()) n.alwaysNeeded = true;
-        if (n.subgraph) n.subgraph->findLateNodes();
+        for (auto& subgraph : n.subgraphs) subgraph->findLateNodes();
     }
 }
 
@@ -327,6 +332,10 @@ void NodeGraph::prepare(double rate, int frames, int channelCount, int delayOfLo
     fresh = true;
     zeros.assign(static_cast<size_t>(frames), 0.0f);
     if (nested) result.prepare(channels, frames);
+    if (voice) {
+        pitch.points.assign(static_cast<size_t>(frames / controlInterval + 3), 0.0);
+        updatePitch(0);
+    }
 
     latency = -loopDelay;
     for (auto& n : nodes) prepareNode(n);
@@ -356,7 +365,7 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
         port.sum.prepare(port.channels, maxFrames);
     }
     n.views.assign(n.inputs.size(), silence(1));
-    n.needed = n.running = false;
+    n.needed = n.running = n.started = false;
     n.quietInput = n.quietOutput = 0;
     n.outputLatency = n.inputLatency;
     if (n.source && n.inputs.empty()) {
@@ -364,7 +373,7 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
             binding.setting->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);
             updateBinding(binding, 0);
         }
-        n.block->prepare({.sampleRate = sampleRate, .maxFrames = maxFrames});
+        n.block->prepare({.sampleRate = sampleRate, .maxFrames = maxFrames, .voice = voice});
         prepareSource(n);
         return;
     }
@@ -376,7 +385,8 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
         return;
     }
 
-    n.outputChannels = n.inputs[0].channels;
+    const int inputChannels = n.inputs.empty() ? 1 : n.inputs[0].channels;
+    n.outputChannels = inputChannels;
     if (n.node->type == "mix" || n.node->type == "select")
         for (const auto& port : n.inputs) n.outputChannels = std::max(n.outputChannels, port.channels);
     if (n.spec->channels == ChannelRule::stereo) n.outputChannels = 2;
@@ -393,7 +403,14 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
         updateBinding(binding, 0);
     }
     const bool hasSidechain = n.inputs.size() > 1 && !n.inputs[1].sources.empty();
-    n.block->prepare({sampleRate, maxFrames, n.inputs[0].channels, n.outputChannels, n.subgraph.get(), hasSidechain});
+    n.block->prepare({.sampleRate = sampleRate,
+                      .maxFrames = maxFrames,
+                      .inputChannels = inputChannels,
+                      .outputChannels = n.outputChannels,
+                      .subgraph = n.runners.empty() ? nullptr : n.runners[0],
+                      .hasSidechain = hasSidechain,
+                      .voices = n.runners,
+                      .voice = voice});
     if (n.source) prepareSource(n);
     const int blockLatency = n.block->latencySamples();
     n.outputLatency += blockLatency;
@@ -405,7 +422,7 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
     if (n.canBypass()) {
         n.bypass.prepare(sampleRate, blockLatency);
         n.bypass.snap(wantsBypass(n));
-        n.bypassDelay.prepare(blockLatency, n.inputs[0].channels, maxFrames);
+        n.bypassDelay.prepare(blockLatency, inputChannels, maxFrames);
     }
 }
 
@@ -450,16 +467,17 @@ void NodeGraph::release() {
             for (auto& source : port.sources) source.delay = {};
         }
         if (n.block) n.block = createBlock(n.node->type, n.settings);
-        if (n.subgraph) n.subgraph->release();
+        for (auto& subgraph : n.subgraphs) subgraph->release();
     }
+    voice = nullptr;
     maxFrames = 0;
 }
 
 RuntimeNode* NodeGraph::find(std::string_view id) {
     for (auto& n : nodes) {
         if (n.node->id == id) return &n;
-        if (!n.subgraph) continue;
-        if (auto* inner = n.subgraph->find(id)) return inner;
+        if (n.subgraphs.empty()) continue;
+        if (auto* inner = n.subgraphs[0]->find(id)) return inner;
     }
     return nullptr;
 }
@@ -469,8 +487,21 @@ RuntimeNode* NodeGraph::find(std::string_view id) {
 void NodeGraph::updateSettings(int start, int frames) {
     chunkStart = start;
     phase = (timeline.store.phase() * factor + start) % controlInterval;
+    if (voice) updatePitch(frames);
     // What late nodes need up to the next grid point is known. The rest follows when they run.
     for (auto& n : nodes) updateNode(n, n.late ? std::min(frames, 1) : frames);
+}
+
+void NodeGraph::updatePitch(int frames) {
+    const int from = timeline.store.phase() * factor + chunkStart;
+    size_t count = 0;
+    pitch.moving = false;
+    for (int position = from - from % controlInterval;; position += controlInterval) {
+        pitch.points[count] = voice->pitchAt(position, factor);
+        pitch.moving = pitch.moving || pitch.points[count] != pitch.points[0];
+        ++count;
+        if (position >= from + frames) break;
+    }
 }
 
 void NodeGraph::updateNode(RuntimeNode& n, int frames) {
@@ -555,30 +586,32 @@ void NodeGraph::updateSource(RuntimeNode& n, int frames) {
                        .interval = controlInterval / sampleRate};
         if (timeline.beat)
             point.beat = *timeline.beat + timeline.beatsPerSample / factor * (chunkStart - offset + index * controlInterval);
+        if (voice) point.pitch = voice->pitchAt(source.start + index * controlInterval, factor);
         // In the smallest buffers this point is computed right at the one before it, so later events
-        // have to wait in all of them.
-        sendMidi(n, (number - 1) * controlInterval + 1);
+        // have to wait in all of them. A voice starts with its note, whatever the buffers are.
+        const bool startsVoice = voice && source.next == 0;
+        sendMidi(n, startsVoice ? timeline.position + chunkStart + 1 : (number - 1) * controlInterval + 1);
         const double value = n.block->modValue(point);
         source.points[source.count] = bypassed ? 0 : value;
         source.next = number + 1;
     }
-    sendMidi(n, timeline.position + frames);
+    sendMidi(n, timeline.position + chunkStart + frames);
     source.moving = !n.block->holdsStill();
     for (size_t i = 1; i < wanted; ++i) source.moving = source.moving || source.points[i] != source.points[0];
     source.latest.store(static_cast<float>(source.points[wanted - 1]), std::memory_order_relaxed);
 }
 
-// Hands over the events before `end`, a position in samples of the host. Only the top-level graph has
-// MIDI buses.
+// Hands over the events before `end`, a position in samples of the host. Only the top-level graph and
+// the outermost scope of a voice have MIDI, and both run at the host's rate.
 void NodeGraph::sendMidi(RuntimeNode& n, int64_t end) const {
     auto& heard = n.source->heard;
     if (n.midiSources.empty() || end <= heard) return;
-    const auto isBefore = [&](const MidiEvent& event, int64_t position) {
-        return timeline.bufferStart + event.time < position;
-    };
-    auto event = std::lower_bound(timeline.midi.begin(), timeline.midi.end(), heard, isBefore);
-    for (; event != timeline.midi.end() && isBefore(*event, end); ++event) {
-        const bool isMeant = std::any_of(n.midiSources.begin(), n.midiSources.end(), [&](size_t source) {
+    const std::span<const MidiEvent> events = voice ? voice->midi : timeline.midi;
+    const int64_t origin = voice ? timeline.position : timeline.bufferStart;
+    const auto isBefore = [&](const MidiEvent& event, int64_t position) { return origin + event.time < position; };
+    auto event = std::lower_bound(events.begin(), events.end(), heard, isBefore);
+    for (; event != events.end() && isBefore(*event, end); ++event) {
+        const bool isMeant = voice || std::any_of(n.midiSources.begin(), n.midiSources.end(), [&](size_t source) {
             return nodes[source].isMidiBus && nodes[source].bus == event->bus;
         });
         if (isMeant) n.block->receive(*event);

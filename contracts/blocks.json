@@ -89,6 +89,25 @@
       "tail": "infinite",
       "channels": "same"
     },
+    "voices": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "out": "audio" },
+      "settings": {
+        "count": { "kind": "int", "unit": null, "min": 1, "max": 64, "default": 16, "accepts": ["const"] },
+        "mode": { "kind": "choice", "options": ["poly", "mono", "legato"], "default": "poly", "accepts": ["const", "param"] },
+        "glideMs": { "kind": "float", "unit": "ms", "min": 0, "max": 5000, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "steal": { "kind": "choice", "options": ["oldest", "quietest"], "default": "oldest", "accepts": ["const", "param"] },
+        "unison": { "kind": "int", "unit": null, "min": 1, "max": 8, "default": 1, "accepts": ["const"] },
+        "unisonDetune": { "kind": "float", "unit": "cents", "min": 0, "max": 100, "default": 20, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "unisonSpread": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "bendRange": { "kind": "float", "unit": "semitones", "min": 0, "max": 48, "default": 2, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "mpe": { "kind": "bool", "default": false, "accepts": ["const"] },
+        "subgraph": { "kind": "string", "accepts": ["const"] }
+      },
+      "latency": "none",
+      "tail": "infinite",
+      "channels": "stereo"
+    },
     "gain": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },
@@ -901,6 +920,37 @@
       "tail": "none",
       "channels": "none",
       "modSource": "unipolar"
+    },
+    "voice": {
+      "versions": [1],
+      "ports": {  },
+      "settings": {
+        "source": { "kind": "choice", "options": ["pitch", "velocity", "releaseVelocity", "gate", "pressure", "timbre", "random"], "default": "velocity", "accepts": ["const"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none",
+      "modSource": "bipolar"
+    },
+    "oscillator": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "out": "audio" },
+      "settings": {
+        "transpose": { "kind": "float", "unit": "semitones", "min": -48, "max": 48, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "fine": { "kind": "float", "unit": "cents", "min": -100, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "keyTrack": { "kind": "bool", "default": true, "accepts": ["const", "param"] },
+        "level": { "kind": "float", "unit": "dB", "min": -120, "max": 12, "default": -12, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "shape": { "kind": "choice", "options": ["sine", "triangle", "saw", "square"], "default": "saw", "accepts": ["const", "param"] },
+        "pulseWidth": { "kind": "float", "unit": "%", "min": 1, "max": 99, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "phase": { "kind": "float", "unit": null, "min": 0, "max": 360, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "randomPhase": { "kind": "bool", "default": false, "accepts": ["const", "param"] },
+        "unison": { "kind": "int", "unit": null, "min": 1, "max": 8, "default": 1, "accepts": ["const"] },
+        "detune": { "kind": "float", "unit": "cents", "min": 0, "max": 100, "default": 20, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "spread": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "infinite",
+      "channels": "stereo"
     },
     "analyzer": {
       "versions": [1],

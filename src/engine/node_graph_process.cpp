@@ -23,7 +23,7 @@ void blend(const AudioView& wet, const AudioView& dry, const BypassSwitch& bypas
 // Everything else is cleared when a node starts to run or a port is used again.
 void NodeGraph::clear() {
     for (auto& n : nodes) {
-        n.needed = n.running = false;
+        n.needed = n.running = n.started = false;
         n.quietInput = n.quietOutput = 0;
         for (auto& port : n.inputs) port.used = false;
         if (n.isListening()) {
@@ -42,8 +42,25 @@ void NodeGraph::restartSources() {
             n.source->next = 0;
             n.source->heard = 0;
         }
-        if (n.subgraph) n.subgraph->restartSources();
+        for (auto& subgraph : n.subgraphs) subgraph->restartSources();
     }
+}
+
+void NodeGraph::restart() {
+    fresh = true;
+    restartSources();
+}
+
+void NodeGraph::setVoice(const Voice* newVoice) {
+    voice = newVoice;
+    for (auto& n : nodes)
+        for (auto& subgraph : n.subgraphs) subgraph->setVoice(newVoice);
+}
+
+bool NodeGraph::hasEnvelope() const {
+    return std::any_of(nodes.begin(), nodes.end(), [](const RuntimeNode& n) {
+        return (n.node->type == "envelope" && n.source->used) || (!n.subgraphs.empty() && n.subgraphs[0]->hasEnvelope());
+    });
 }
 
 AudioView NodeGraph::process(const AudioView& input, int start, int frames) {
@@ -84,7 +101,7 @@ AudioView NodeGraph::process(const AudioView& input, int start, int frames) {
 
 bool NodeGraph::hasMovingWholeNumbers() const {
     return std::any_of(nodes.begin(), nodes.end(), [&](const RuntimeNode& n) {
-        if (n.subgraph && n.subgraph->hasMovingWholeNumbers()) return true;
+        if (!n.subgraphs.empty() && n.subgraphs[0]->hasMovingWholeNumbers()) return true;
         return std::any_of(n.bindings.begin(), n.bindings.end(), [&](const Binding& binding) {
             return binding.parameter && binding.spec->kind != SettingKind::float_ &&
                    timeline.store.isMoving(*binding.parameter);
@@ -96,7 +113,10 @@ void NodeGraph::findNeededNodes(bool anyNeeded) {
     for (auto& n : nodes) {
         const bool wasNeeded = n.needed;
         n.needed = n.alwaysNeeded && anyNeeded && (!n.source || !n.inputs.empty());
-        if (!wasNeeded) n.running = false;
+        if (!wasNeeded) {
+            n.running = n.started = false;
+            if (n.isGenerator() && n.canBypass()) n.bypass.snap(wantsBypass(n));
+        }
         // A sleeping block has nothing to fade.
         if (n.block && !n.running && n.block->isSwitching()) n.block->reset();
     }
@@ -129,13 +149,18 @@ void NodeGraph::run(int frames) {
         if (n.late) updateNode(n, frames);
         if (n.isInput()) continue;
         if (n.isMidiBus) {
-            n.midi.clear();
-            for (const size_t source : n.midiSources)
-                for (const auto& event : nodes[source].midi) insertInOrder(n.midi, event);
+            gatherMidi(n);
             continue;
         }
+        if (n.isGenerator()) gatherMidi(n);
         processNode(n, frames);
     }
+}
+
+void NodeGraph::gatherMidi(RuntimeNode& n) const {
+    n.midi.clear();
+    for (const size_t source : n.midiSources)
+        for (const auto& event : nodes[source].midi) insertInOrder(n.midi, event);
 }
 
 void NodeGraph::silenceOutputs(RuntimeNode& n) const {
@@ -168,7 +193,7 @@ AudioView NodeGraph::gather(InputPort& port, int frames) {
 void NodeGraph::processNode(RuntimeNode& n, int frames) {
     silenceOutputs(n);
     if (!n.needed) {
-        n.running = false;
+        n.running = n.started = false;
         if (n.isListening()) listen(n, frames);
         return;
     }
@@ -188,7 +213,7 @@ void NodeGraph::processNode(RuntimeNode& n, int frames) {
     } else if (!bypassable || n.bypass.needsProcessing()) {
         runBlock(n, silent, frames);
     } else {
-        n.running = false;
+        n.running = n.started = false;
         n.block->sleep(true);
     }
     if (n.block->passesInput()) {
@@ -199,7 +224,7 @@ void NodeGraph::processNode(RuntimeNode& n, int frames) {
     }
     if (!bypassable) return;
 
-    const auto dry = n.bypassDelay.run(n.views[0], frames);
+    const auto dry = n.inputs.empty() ? silence(n.outputChannels) : n.bypassDelay.run(n.views[0], frames);
     if (!n.bypass.isActive()) {
         // The first output carries the input, so that the outputs still add up to it.
         for (size_t o = 0; o < n.outputs.size(); ++o) {
@@ -236,11 +261,25 @@ ProcessArgs NodeGraph::argsFor(const RuntimeNode& n, int frames) const {
     const double beatsPerSample = timeline.beatsPerSample / factor;
     auto beat = timeline.beat;
     if (beat) *beat += beatsPerSample * chunkStart;
-    return {n.views, n.outputViews, frames, phase, chunkStart, timeline.offline, beat, beatsPerSample};
+    return {.inputs = n.views,
+            .outputs = n.outputViews,
+            .frames = frames,
+            .phase = phase,
+            .start = chunkStart,
+            .offline = timeline.offline,
+            .beat = beat,
+            .beatsPerSample = beatsPerSample,
+            .midi = n.midi,
+            .pitch = voice ? &pitch : nullptr};
 }
 
 void NodeGraph::runBlock(RuntimeNode& n, bool silent, int frames) {
-    if (!silent) {
+    if (n.isGenerator()) {
+        // One that rests keeps its state, such as the position of the pitch wheel.
+        if (!n.started) n.block->reset();
+        n.started = true;
+        n.running = !n.midi.empty() || !n.block->isResting();
+    } else if (!silent) {
         if (!n.running) n.block->reset();
         n.running = true;
         n.quietInput = n.lastTail = 0;
@@ -275,7 +314,7 @@ bool NodeGraph::hasFaded(RuntimeNode& n) const {
     n.lastTail = blockTail;
     if (blockTail == infiniteTail) {
         // A long delay inside a loop can hold sound while the output is silent.
-        if (n.subgraph && !n.subgraph->isIdle()) return false;
+        if (!n.subgraphs.empty() && !n.subgraphs[0]->isIdle()) return false;
         return static_cast<double>(std::min(n.quietInput, n.quietOutput)) >= endlessSilenceSeconds * sampleRate;
     }
     const auto rest = n.quietInput - n.block->latencySamples() - blockTail;

@@ -41,6 +41,7 @@ std::unique_ptr<Block> makeMacro(const Settings& settings);
 std::unique_ptr<Block> makeMeter(const Settings& settings);
 std::unique_ptr<Block> makeMidiSource(const Settings& settings);
 std::unique_ptr<Block> makeMix(const Settings& settings);
+std::unique_ptr<Block> makeOscillator(const Settings& settings);
 std::unique_ptr<Block> makeOversample(const Settings& settings);
 std::unique_ptr<Block> makePan(const Settings& settings);
 std::unique_ptr<Block> makePhaser(const Settings& settings);
@@ -57,6 +58,8 @@ std::unique_ptr<Block> makeStereo(const Settings& settings);
 std::unique_ptr<Block> makeTransient(const Settings& settings);
 std::unique_ptr<Block> makeTremolo(const Settings& settings);
 std::unique_ptr<Block> makeVibrato(const Settings& settings);
+std::unique_ptr<Block> makeVoice(const Settings& settings);
+std::unique_ptr<Block> makeVoices(const Settings& settings);
 std::unique_ptr<Block> makeWaveshaper(const Settings& settings);
 
 }  // namespace react2ap
