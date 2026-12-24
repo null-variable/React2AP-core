@@ -61,14 +61,15 @@ endif()
 file(WRITE ${PROJECT_BINARY_DIR}/NOTICE "${notice}")
 
 set(package ${PROJECT_BINARY_DIR}/package)
-set(plugin_targets react2ap_clap react2ap_vst3)
+set(plugin_targets react2ap_clap react2ap_vst3 react2ap_app)
 set(plugin_folders React2AP.vst3)
 set(plugin_copies)
 if(APPLE)
-  list(APPEND plugin_targets react2ap_auv2 react2ap_auv3_app)
+  list(APPEND plugin_targets react2ap_auv2)
   list(APPEND plugin_folders React2AP.clap React2AP.component React2AP.app)
-else()  # A CLAP plugin is a single file here.
-  list(APPEND plugin_copies COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:react2ap_clap> ${package}/plugins)
+else()  # A CLAP plugin and the app are single files here.
+  list(APPEND plugin_copies COMMAND ${CMAKE_COMMAND} -E copy
+    $<TARGET_FILE:react2ap_clap> $<TARGET_FILE:react2ap_app> ${package}/plugins)
 endif()
 foreach(plugin ${plugin_folders})
   list(APPEND plugin_copies

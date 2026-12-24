@@ -24,7 +24,7 @@ namespace react2ap {
 
 struct HostInfo {
     std::optional<std::string> name, version;
-    std::string format;  // "clap", "vst3", "au", "auv3" or "devhost".
+    std::string format;  // "clap", "vst3", "au", "auv3", "standalone" or "devhost".
     bool offline = false;
 };
 

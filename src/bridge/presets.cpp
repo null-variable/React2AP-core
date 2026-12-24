@@ -3,16 +3,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
-#include <fstream>
-#include <random>
 #include <system_error>
 #include <utility>
 
 #include "platform/files.h"
-
-#if defined(_WIN32)
-#include <windows.h>
-#endif
 
 namespace react2ap {
 namespace {
@@ -44,18 +38,6 @@ std::string toFolderName(std::string name) {
 
 fs::path fileIn(const fs::path& folder, std::string_view name) {
     return folder / fromUtf8(std::string(name) + std::string(extension));
-}
-
-fs::path homeFolder() {
-#if defined(_WIN32)
-    // Not getenv, which loses the letters that the system's code page does not have.
-    std::wstring home(GetEnvironmentVariableW(L"USERPROFILE", nullptr, 0), L'\0');
-    home.resize(GetEnvironmentVariableW(L"USERPROFILE", home.data(), static_cast<DWORD>(home.size())));
-    return home;
-#else
-    const char* home = std::getenv("HOME");
-    return home ? home : "";
-#endif
 }
 
 }  // namespace
@@ -192,21 +174,13 @@ fs::path Presets::find(std::string_view id) const {
     fail("E_PRESET_NOT_FOUND", "There is no preset '" + std::string(id) + "'");
 }
 
-// Writes a second file first, so that a failure leaves the old preset as it was.
 void Presets::write(const std::string& name, const std::vector<std::byte>& state) {
     if (!isPresetName(name)) fail("E_BAD_ARGS", "'" + name + "' cannot be the name of a preset");
     if (user.path.empty()) fail("E_IO", "There is no folder for presets");
     std::error_code error;
     fs::create_directories(user.path, error);
     user.changed.reset();
-    const auto draft = user.path / (".draft-" + std::to_string(std::random_device{}()));
-    std::ofstream out(draft, std::ios::binary);
-    out.write(reinterpret_cast<const char*>(state.data()), static_cast<std::streamsize>(state.size()));
-    out.close();
-    if (out) fs::rename(draft, fileIn(user.path, name), error);
-    if (out && !error) return;
-    fs::remove(draft, error);
-    fail("E_IO", "The preset '" + name + "' cannot be written");
+    if (!replaceFile(fileIn(user.path, name), state)) fail("E_IO", "The preset '" + name + "' cannot be written");
 }
 
 }  // namespace react2ap

@@ -155,8 +155,10 @@ jobs:
           cd build/package/package
           find . -type f | sort
           diff <(find bin plugins -type f | sort) <(printf '%s\n' bin/react2ap_devhost.exe bin/react2ap_runner.exe \
-            plugins/React2AP.clap plugins/React2AP.vst3/Contents/x86_64-win/React2AP.vst3 | sort)
+            plugins/React2AP.clap plugins/React2AP.exe plugins/React2AP.vst3/Contents/x86_64-win/React2AP.vst3 | sort)
           grep -q 'WebView2Loader' NOTICE
+          # Without it the controls have the look of Windows 95.
+          grep -q 'Microsoft.Windows.Common-Controls' plugins/React2AP.exe
       - name: Run the runner
         shell: bash
         timeout-minutes: 5

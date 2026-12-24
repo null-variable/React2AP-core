@@ -1,4 +1,4 @@
-// Paths as UTF-8, and reading whole files.
+// Paths as UTF-8, and reading and writing whole files.
 #pragma once
 
 #include <cstddef>
@@ -6,6 +6,7 @@
 #include <fstream>
 #include <ios>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -33,5 +34,11 @@ inline std::optional<std::vector<std::byte>> readBytes(const std::filesystem::pa
     if (!in) return {};
     return bytes;
 }
+
+// Writes a second file first, so that a failure, which gives false, leaves the old one as it was.
+bool replaceFile(const std::filesystem::path& file, std::span<const std::byte> bytes);
+
+// Empty when it is unknown.
+std::filesystem::path homeFolder();
 
 }  // namespace react2ap

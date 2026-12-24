@@ -94,6 +94,14 @@ MIDI devices play the plugin too.
 It prints a line of JSON for each load: `{"loaded":"<plugin id>"}`, or `{"errors":[...]}` with the plugin
 before still running.
 
+### As an app
+
+The same window makes a plugin a program of its own. On macOS that is `React2AP.app`, the app around the AUv3
+extension, which it runs with the files of the extension. On Windows it is `React2AP.exe`, with the files in the
+folder `Resources` next to it. The app does not watch the files. It keeps the plugin's state, the input, the tempo
+and whether the keyboard is on until the next start, in a folder with the plugin's id in
+`~/Library/Application Support` or `%USERPROFILE%\AppData\Roaming`.
+
 ## License
 
 [Apache-2.0](LICENSE)

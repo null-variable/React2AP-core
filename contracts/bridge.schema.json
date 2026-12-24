@@ -251,7 +251,7 @@
           "properties": {
             "name": { "type": ["string", "null"] },
             "version": { "type": ["string", "null"] },
-            "format": { "enum": ["clap", "vst3", "au", "auv3", "devhost", "mock"] },
+            "format": { "enum": ["clap", "vst3", "au", "auv3", "standalone", "devhost", "mock"] },
             "os": { "enum": ["macos", "windows", "linux"] },
             "offline": { "type": "boolean" }
           }

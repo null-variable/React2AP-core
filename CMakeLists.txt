@@ -140,7 +140,7 @@ target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
 # The messages between the plugin's screen and the engine.
 add_library(react2ap_bridge STATIC
   src/bridge/bridge.cpp src/bridge/message.cpp src/bridge/presets.cpp src/bridge/screen.cpp
-  src/bridge/versions.cpp)
+  src/bridge/versions.cpp src/platform/files.cpp)
 target_compile_definitions(react2ap_bridge PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_bridge PUBLIC react2ap_engine react2ap_choc)
 
@@ -230,16 +230,6 @@ if(APPLE)
   add_custom_command(TARGET react2ap_auv3 POST_BUILD VERBATIM COMMAND
     codesign -s - -f --entitlements ${auv3_files}/Extension.entitlements $<TARGET_BUNDLE_DIR:react2ap_auv3>)
 
-  add_executable(react2ap_auv3_app MACOSX_BUNDLE ${auv3_files}/app.mm)
-  target_compile_options(react2ap_auv3_app PRIVATE -fobjc-arc)
-  target_link_libraries(react2ap_auv3_app PRIVATE react2ap_options
-    "-framework AppKit" "-framework AudioToolbox" "-framework CoreServices")
-  add_dependencies(react2ap_auv3_app react2ap_auv3)
-  set_target_properties(react2ap_auv3_app PROPERTIES
-    OUTPUT_NAME React2AP LINK_DEPENDS $<TARGET_FILE:react2ap_auv3>
-    MACOSX_BUNDLE_INFO_PLIST ${auv3_files}/App.plist)
-  add_custom_command(TARGET react2ap_auv3_app POST_BUILD VERBATIM COMMAND
-    codesign -s - -f $<TARGET_BUNDLE_DIR:react2ap_auv3_app>)
 endif()
 
 # Renders a graph without a window or an audio device, for `react2ap test`.
@@ -248,24 +238,50 @@ target_link_libraries(react2ap_rendering PUBLIC react2ap_bridge react2ap_engine 
 add_executable(react2ap_runner apps/runner/main.cpp)
 target_link_libraries(react2ap_runner PRIVATE react2ap_rendering)
 
-# Runs a plugin in a window of its own, for `react2ap dev`.
-add_library(react2ap_hosting STATIC apps/devhost/folder_watch.cpp apps/devhost/host.cpp apps/devhost/piano.cpp)
+# Runs a plugin in a window of its own.
+add_library(react2ap_hosting STATIC
+  apps/devhost/app_memory.cpp apps/devhost/folder_watch.cpp apps/devhost/host.cpp apps/devhost/piano.cpp)
 target_link_libraries(react2ap_hosting PUBLIC react2ap_plugin)
+if(APPLE OR WIN32)
+  add_library(react2ap_window STATIC apps/devhost/audio.cpp)
+  target_link_libraries(react2ap_window PUBLIC react2ap_hosting)
+  # For `react2ap dev`.
+  add_executable(react2ap_devhost apps/devhost/main.cpp)
+  target_link_libraries(react2ap_devhost PRIVATE react2ap_window)
+endif()
 if(APPLE)
-  add_executable(react2ap_devhost
-    apps/devhost/audio.cpp apps/devhost/default_device_mac.cpp apps/devhost/main_mac.mm)
-  set_source_files_properties(apps/devhost/main_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-  target_link_libraries(react2ap_devhost PRIVATE react2ap_hosting
+  target_sources(react2ap_window PRIVATE apps/devhost/default_device_mac.cpp apps/devhost/window_mac.mm)
+  set_source_files_properties(apps/devhost/window_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(react2ap_window PUBLIC
     "-framework CoreAudio" "-framework CoreFoundation" "-framework CoreMIDI")
   # The program is a single file, so the reason for using the microphone has to be inside it.
   set(devhost_info ${PROJECT_SOURCE_DIR}/apps/devhost/Info.plist)
   target_link_options(react2ap_devhost PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${devhost_info}")
   set_target_properties(react2ap_devhost PROPERTIES LINK_DEPENDS ${devhost_info})
+
+  # The app around the AUv3 extension is the plugin as a program.
+  set(app_files ${PROJECT_SOURCE_DIR}/apps/standalone)
+  add_executable(react2ap_app MACOSX_BUNDLE ${app_files}/main_mac.mm)
+  target_include_directories(react2ap_app PRIVATE ${PROJECT_SOURCE_DIR})
+  target_compile_options(react2ap_app PRIVATE -fobjc-arc)
+  target_link_libraries(react2ap_app PRIVATE react2ap_window)
+  add_dependencies(react2ap_app react2ap_auv3)
+  set_target_properties(react2ap_app PROPERTIES
+    OUTPUT_NAME React2AP LINK_DEPENDS "$<TARGET_FILE:react2ap_auv3>;${app_files}/App.entitlements"
+    MACOSX_BUNDLE_INFO_PLIST ${app_files}/App.plist)
+  # Once it is notarized, it may use the microphone only with the entitlement.
+  add_custom_command(TARGET react2ap_app POST_BUILD VERBATIM COMMAND
+    codesign -s - -f --entitlements ${app_files}/App.entitlements $<TARGET_BUNDLE_DIR:react2ap_app>)
 elseif(WIN32)
-  add_executable(react2ap_devhost
-    apps/devhost/audio.cpp apps/devhost/default_device_win.cpp apps/devhost/main_win.cpp)
-  target_compile_definitions(react2ap_devhost PRIVATE _WIN32_WINNT=0x0A00)
-  target_link_libraries(react2ap_devhost PRIVATE react2ap_hosting comctl32 winmm)
+  target_sources(react2ap_window PRIVATE apps/devhost/default_device_win.cpp apps/devhost/window_win.cpp)
+  target_compile_definitions(react2ap_window PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(react2ap_window PUBLIC comctl32 winmm)
+
+  add_executable(react2ap_app WIN32 apps/standalone/main_win.cpp)
+  target_include_directories(react2ap_app PRIVATE ${PROJECT_SOURCE_DIR})
+  target_link_libraries(react2ap_app PRIVATE react2ap_window)
+  set_target_properties(react2ap_app PROPERTIES
+    OUTPUT_NAME React2AP RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/standalone)
 endif()
 
 # contracts/blocks.json and contracts/versions.json are generated from the C++ code. Run the

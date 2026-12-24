@@ -71,7 +71,7 @@ struct DevHost::Instance {
                                              [](const clap_host_t*) { return false; },
                                              [](const clap_host_t*) { return false; }, [](const clap_host_t*, bool) {}};
         // From this the plugin knows that it is not in a DAW.
-        static constexpr clap_wrapper_host_information_t wrapper{[](const clap_host_t*) { return "devhost"; },
+        static constexpr clap_wrapper_host_information_t wrapper{[](const clap_host_t* h) { return of(h).owner.format.c_str(); },
                                                                  [](const clap_host_t* h) { return h->name; }};
         // The plugin only logs why it has no engine.
         static constexpr clap_host_log_t log{[](const clap_host_t* h, clap_log_severity severity, const char* message) {
@@ -123,7 +123,7 @@ struct DevHost::Instance {
         return bytes;
     }
 
-    void restore(std::span<const std::byte> bytes) const {
+    bool restore(std::span<const std::byte> bytes) const {
         const clap_istream_t stream{&bytes, [](const clap_istream_t* s, void* data, uint64_t size) {
                                         auto& left = *static_cast<std::span<const std::byte>*>(s->ctx);
                                         const auto count = std::min<size_t>(static_cast<size_t>(size), left.size());
@@ -131,7 +131,7 @@ struct DevHost::Instance {
                                         left = left.subspan(count);
                                         return static_cast<int64_t>(count);
                                     }};
-        find<clap_plugin_state_t>(CLAP_EXT_STATE)->load(plugin, &stream);
+        return find<clap_plugin_state_t>(CLAP_EXT_STATE)->load(plugin, &stream);
     }
 
     DevHost& owner;
@@ -149,12 +149,15 @@ struct DevHost::Instance {
     std::vector<clap_event_midi_t> midi;
 };
 
-DevHost::DevHost(std::function<bool(ScreenSize)> newResize) : resize(std::move(newResize)) {}
+DevHost::DevHost(std::function<bool(ScreenSize)> newResize, std::string newFormat)
+    : resize(std::move(newResize)), format(std::move(newFormat)) {}
 DevHost::~DevHost() = default;
 
 const clap_plugin_t* DevHost::plugin() const { return instance ? instance->plugin : nullptr; }
 const PluginInfo& DevHost::info() const { return instance->bundle.info; }
 bool DevHost::takesMidi() const { return instance && instance->takesMidi; }
+std::vector<std::byte> DevHost::state() const { return instance->save(); }
+bool DevHost::setState(std::span<const std::byte> bytes) { return instance->restore(bytes); }
 
 std::vector<GraphError> DevHost::load(const std::filesystem::path& folder) {
     const auto bytes = readBytes(folder / "graph.json");

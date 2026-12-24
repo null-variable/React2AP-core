@@ -1,6 +1,3 @@
-// react2ap_devhost <plugin.clap>: runs the plugin in a window and loads it again whenever its files change.
-// Prints a line of JSON for each load: {"loaded":"<plugin id>"} or {"errors":[{code,path,message}]}.
-// The plugin runs on the engine in this program, so only the bundle's resources count.
 #import <AppKit/AppKit.h>
 
 #include <algorithm>
@@ -11,12 +8,14 @@
 #include <memory>
 #include <string>
 
+#include "app_memory.h"
 #include "audio.h"
 #include "engine/json.h"
 #include "folder_watch.h"
 #include "host.h"
 #include "piano.h"
 #include "platform/file_dialog.h"
+#include "window.h"
 
 using namespace react2ap;
 namespace fs = std::filesystem;
@@ -31,11 +30,12 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
 }  // namespace
 
 @interface DevWindow : NSObject <NSApplicationDelegate, NSWindowDelegate>
-- (instancetype)initWithBundle:(const fs::path&)bundle;
+- (instancetype)initWithOptions:(const WindowOptions&)options;
 @end
 
 @implementation DevWindow {
     fs::path folder;
+    BOOL isApp;
     std::unique_ptr<DevHost> host;
     std::unique_ptr<AudioDevice> audio;
     std::unique_ptr<FileDialog> dialog;
@@ -58,14 +58,15 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
     NSTextField* status;
 }
 
-- (instancetype)initWithBundle:(const fs::path&)bundle {
+- (instancetype)initWithOptions:(const WindowOptions&)options {
     self = [super init];
-    folder = bundle / "Contents" / "Resources";
+    folder = options.resources;
+    isApp = options.isApp;
     __weak DevWindow* weakSelf = self;
     host = std::make_unique<DevHost>([weakSelf](ScreenSize size) {
         [weakSelf fitTo:size];
         return true;
-    });
+    }, isApp ? "standalone" : "devhost");
     audio = std::make_unique<AudioDevice>(*host);
     piano = std::make_unique<Piano>(pianoKeys, [device = audio.get()](const MidiBytes& message) { device->play(message); });
     return self;
@@ -74,9 +75,10 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     [self makeMenu];
     [self makeWindow];
-    [self openAudio];
-    watch = std::make_unique<FolderWatch>(folder);
+    if (!isApp) watch = std::make_unique<FolderWatch>(folder);
     [self load];
+    if (isApp) [self recall];
+    [self openAudio];
     [window center];
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:nil];  // Otherwise the tempo field has the focus and takes the piano's keys.
@@ -97,6 +99,7 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
+    if (isApp) [self remember];
     dialog.reset();
     piano.reset();
     audio.reset();
@@ -111,7 +114,7 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
 - (void)poll {
     if (!host) return;
     if (audio->hasChanged()) [self openAudio];
-    if (watch->hasChanged()) [self load];
+    if (watch && watch->hasChanged()) [self load];
 }
 
 // ---- Plugin
@@ -119,7 +122,7 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
 - (void)load {
     const auto errors = host->load(folder);
     if (!errors.empty()) {
-        std::cout << errorsToJson(errors) << std::endl;
+        if (!isApp) std::cout << errorsToJson(errors) << std::endl;
         loadProblem = @(errors.front().message.c_str());
         [self showStatus];
         return;
@@ -133,7 +136,28 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
     keyboard.enabled = host->takesMidi();
     [self openScreen];
     [self showStatus];
-    std::cout << R"({"loaded":)" << jsonString(info.id) << "}" << std::endl;
+    if (!isApp) std::cout << R"({"loaded":)" << jsonString(info.id) << "}" << std::endl;
+}
+
+// Before the audio starts.
+- (void)recall {
+    if (!host->plugin()) return;
+    const AppMemory memory(appDataFolder(host->info()));
+    if (const auto state = memory.state(); state && !host->setState(*state)) loadProblem = @"The settings of the last time cannot be read";
+    const auto settings = memory.settings();
+    host->setSignal(settings.signal);
+    lastSignal = static_cast<NSInteger>(settings.signal);
+    [signal selectItemAtIndex:lastSignal];
+    host->setTempo(settings.tempo);
+    tempo.stringValue = [NSString stringWithFormat:@"%g", settings.tempo];
+    keyboard.state = settings.keyboard ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)remember {
+    if (!host->plugin()) return;
+    [self changeTempo:nil];  // It may still be being edited.
+    const AppSettings settings{static_cast<Signal>(lastSignal), tempo.doubleValue, keyboard.state == NSControlStateValueOn};
+    AppMemory(appDataFolder(host->info())).save(settings, host->state());
 }
 
 - (void)openScreen {
@@ -340,15 +364,11 @@ constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 3
 
 @end
 
-int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "usage: react2ap_devhost <plugin.clap>\n";
-        return 2;
-    }
+int react2ap::runWindow(const WindowOptions& options) {
     @autoreleasepool {
         NSApplication* app = NSApplication.sharedApplication;
         app.activationPolicy = NSApplicationActivationPolicyRegular;
-        DevWindow* delegate = [[DevWindow alloc] initWithBundle:fs::absolute(argv[1])];
+        DevWindow* delegate = [[DevWindow alloc] initWithOptions:options];
         app.delegate = delegate;
         [app run];
     }

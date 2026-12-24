@@ -4,9 +4,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "apps/devhost/app_memory.h"
 #include "apps/devhost/folder_watch.h"
 #include "apps/devhost/host.h"
 #include "apps/devhost/piano.h"
@@ -183,6 +185,49 @@ TEST_CASE("the development host plays MIDI") {
     s.screen().update(s.host.plugin(), 1);
     CAPTURE(s.received);
     CHECK(s.received.find("61") != std::string::npos);
+}
+
+TEST_CASE("an app keeps the state and the settings of its plugin") {
+    Setup s;
+    REQUIRE(s.load(leveled().json()).empty());
+    s.openScreen();
+    s.say(R"({"v":1,"t":"param.set","id":"level","value":-20})");
+    s.play(1);
+    const double level = s.value("level");
+    CHECK(level != 1);
+
+    const AppMemory memory(s.folder / "new" / "memory");
+    CHECK(memory.settings() == AppSettings{});
+    CHECK(!memory.state());
+    const AppSettings settings{Signal::device, 97.5, true};
+    REQUIRE(memory.save(settings, s.host.state()));
+    CHECK(memory.settings() == settings);
+
+    DevHost next([](ScreenSize) { return true; }, "standalone");
+    REQUIRE(next.load(s.folder).empty());
+    const auto state = memory.state();
+    REQUIRE(state);
+    CHECK(next.setState(*state));
+    CHECK(next.state() == *state);
+    CHECK(!next.setState(std::as_bytes(std::span("nonsense"))));
+
+    // A file is not kept, and without a state the one before stays.
+    REQUIRE(memory.save({Signal::file, 120, false}, {}));
+    CHECK(memory.settings() == AppSettings{});
+    CHECK(memory.state() == state);
+
+    for (const auto* text : {"", "[]", "{", R"({"signal":1,"tempo":"fast","keyboard":[]})", R"({"signal":"other"})"}) {
+        CAPTURE(text);
+        std::ofstream(s.folder / "new" / "memory" / "settings.json", std::ios::binary) << text;
+        CHECK(memory.settings() == AppSettings{});
+    }
+    std::ofstream(s.folder / "new" / "memory" / "settings.json", std::ios::binary) << R"({"tempo":5000})";
+    CHECK(memory.settings().tempo == 999);
+
+    const AppMemory nowhere{fs::path()};
+    CHECK(nowhere.settings() == AppSettings{});
+    CHECK(!nowhere.state());
+    CHECK(!nowhere.save(settings, {}));
 }
 
 TEST_CASE("the keys of the computer play notes") {

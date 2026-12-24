@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -27,8 +28,9 @@ using MidiBytes = std::array<uint8_t, 3>;
 // Everything but process() and setSampleRate() belongs to the main thread.
 class DevHost {
 public:
-    // `resize` is called when the plugin wants its window to have another size. False refuses.
-    explicit DevHost(std::function<bool(ScreenSize size)> resize);
+    // `resize` is called when the plugin wants its window to have another size. False refuses. `format` is
+    // what the plugin's screen is told it runs as.
+    explicit DevHost(std::function<bool(ScreenSize size)> resize, std::string format = "devhost");
     ~DevHost();
 
     // Loads the plugin in `folder`, which has graph.json and the files that belong to it. It takes over
@@ -39,6 +41,10 @@ public:
     const clap_plugin_t* plugin() const;
     const PluginInfo& info() const;
     bool takesMidi() const;
+    // What the plugin saves. Empty when it cannot. Both need a plugin.
+    std::vector<std::byte> state() const;
+    // False when the plugin does not take it. It then stays as it was.
+    bool setState(std::span<const std::byte> bytes);
 
     // Any thread. Silent until update() has prepared the plugin for the rate.
     void setSampleRate(double rate);
@@ -67,6 +73,7 @@ private:
     clap_event_transport_t transportNow() const;
 
     std::function<bool(ScreenSize size)> resize;
+    const std::string format;
     std::mutex audio;  // Whoever changes what process() uses holds it. process() is silent instead of waiting.
     std::unique_ptr<Instance> instance;
     std::shared_ptr<const Impulse> file;

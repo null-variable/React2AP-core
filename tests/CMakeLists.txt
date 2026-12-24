@@ -74,9 +74,10 @@ if(APPLE)
 endif()
 if(WIN32)
   target_sources(react2ap_tests PRIVATE devhost_win_test.cpp web_screen_win_test.cpp)
-  add_dependencies(react2ap_tests react2ap_devhost)
+  add_dependencies(react2ap_tests react2ap_app react2ap_devhost)
   target_compile_definitions(react2ap_tests PRIVATE
-    _WIN32_WINNT=0x0A00 REACT2AP_DEVHOST_BINARY="$<TARGET_FILE:react2ap_devhost>")
+    _WIN32_WINNT=0x0A00 REACT2AP_APP_BINARY="$<TARGET_FILE:react2ap_app>"
+    REACT2AP_DEVHOST_BINARY="$<TARGET_FILE:react2ap_devhost>")
 endif()
 target_include_directories(react2ap_tests PRIVATE . ${PROJECT_SOURCE_DIR})
 target_compile_definitions(react2ap_tests PRIVATE

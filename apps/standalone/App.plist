@@ -21,6 +21,8 @@
 	<string>0.0.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The sound of the audio input goes through the plugin.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

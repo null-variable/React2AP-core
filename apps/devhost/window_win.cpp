@@ -1,4 +1,4 @@
-// react2ap_devhost <plugin.clap> on Windows. Does the same as main_mac.mm, which says what it prints.
+// Does the same as window_mac.mm.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -11,8 +11,10 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 
+#include "app_memory.h"
 #include "audio.h"
 #include "engine/json.h"
 #include "folder_watch.h"
@@ -20,6 +22,7 @@
 #include "piano.h"
 #include "platform/file_dialog.h"
 #include "platform/files.h"
+#include "window.h"
 
 // The current look of the controls.
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -44,18 +47,20 @@ std::wstring wide(const std::string& text) { return fromUtf8(text).wstring(); }
 
 class DevWindow {
 public:
-    explicit DevWindow(const fs::path& bundle)
-        : folder(bundle / "Contents" / "Resources"),
-          watch(folder),
+    explicit DevWindow(const WindowOptions& options)
+        : folder(options.resources),
+          isApp(options.isApp),
           host(std::make_unique<DevHost>([this](ScreenSize size) {
               fitTo(size);
               return true;
-          })),
+          }, options.isApp ? "standalone" : "devhost")),
           audio(std::make_unique<AudioDevice>(*host)),
           piano(pianoKeys, [this](const MidiBytes& message) { audio->play(message); }) {
+        if (!isApp) watch.emplace(folder);
         makeWindow();
-        openAudio();
         load();
+        if (isApp) recall();
+        openAudio();
         center();
         ShowWindow(window, SW_SHOWNORMAL);
         SetForegroundWindow(window);
@@ -65,6 +70,7 @@ public:
     }
 
     ~DevWindow() {
+        remember();
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         dialog.reset();
         audio.reset();
@@ -101,7 +107,7 @@ private:
 
     void poll() {
         if (audio->hasChanged()) openAudio();
-        if (watch.hasChanged()) load();
+        if (watch && watch->hasChanged()) load();
     }
 
     void load() {
@@ -115,13 +121,33 @@ private:
             SetWindowTextW(window, wide(host->info().name).c_str());
             EnableWindow(keyboard, host->takesMidi());
             openScreen();
-            std::cout << R"({"loaded":)" << jsonString(host->info().id) << "}" << std::endl;
+            if (!isApp) std::cout << R"({"loaded":)" << jsonString(host->info().id) << "}" << std::endl;
         } else {
             loadProblem = errors.front().message;
-            std::cout << errorsToJson(errors) << std::endl;
+            if (!isApp) std::cout << errorsToJson(errors) << std::endl;
         }
         isLoading = false;
         showStatus();
+    }
+
+    // Before the audio starts.
+    void recall() {
+        if (!host->plugin()) return;
+        const AppMemory memory(appDataFolder(host->info()));
+        if (const auto state = memory.state(); state && !host->setState(*state))
+            loadProblem = "The settings of the last time cannot be read";
+        const auto settings = memory.settings();
+        host->setSignal(settings.signal);
+        lastSignal = settings.signal;
+        showSignal();
+        showTempo(settings.tempo);
+        SendMessageW(keyboard, BM_SETCHECK, settings.keyboard ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+
+    void remember() const {
+        if (!isApp || !host->plugin()) return;
+        const AppSettings settings{lastSignal, changeTempo(), isChecked(keyboard)};
+        AppMemory(appDataFolder(host->info())).save(settings, host->state());
     }
 
     void openScreen() {
@@ -352,11 +378,18 @@ private:
         host->setPlaying(on);
     }
 
-    void changeTempo() const {
+    // Takes what is in the field, which may still be being edited.
+    double changeTempo() const {
         wchar_t text[32]{};
         GetWindowTextW(tempo, text, 32);
         const double wanted = std::wcstod(text, nullptr);
         const double value = wanted > 0 ? std::clamp(wanted, 20.0, 999.0) : 120;
+        showTempo(value);
+        return value;
+    }
+
+    void showTempo(double value) const {
+        wchar_t text[32]{};
         std::swprintf(text, 32, L"%g", value);
         SetWindowTextW(tempo, text);
         host->setTempo(value);
@@ -399,6 +432,9 @@ private:
                 SetTextColor(reinterpret_cast<HDC>(w), RGB(196, 43, 28));
                 SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
                 return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+            case WM_ENDSESSION:  // The program ends without getting to the destructor.
+                if (w) me->remember();
+                return 0;
             case WM_CLOSE: PostQuitMessage(0); return 0;  // The destructor closes everything in order.
             default: break;
         }
@@ -406,7 +442,8 @@ private:
     }
 
     const fs::path folder;
-    FolderWatch watch;
+    const bool isApp;
+    std::optional<FolderWatch> watch;
     std::unique_ptr<DevHost> host;
     std::unique_ptr<AudioDevice> audio;
     Piano piano;
@@ -426,15 +463,11 @@ private:
 
 }  // namespace
 
-int wmain(int argc, wchar_t** argv) {
-    if (argc != 2) {
-        std::cerr << "usage: react2ap_devhost <plugin.clap>\n";
-        return 2;
-    }
+int react2ap::runWindow(const WindowOptions& options) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
     {
-        DevWindow window(fs::absolute(argv[1]));
+        DevWindow window(options);
         MSG message;
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
             if (window.takes(message)) continue;
