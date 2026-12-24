@@ -105,13 +105,16 @@ private:
     static float solve(float b, float a) {
         const float size = std::fabs(b);
         float u = std::max(size / (1 + a), size - a);
+        float result = 0;
         for (int i = 0; i < 8; ++i) {
             const float t = fastTanh(u);
-            const float change = (size - u - a * t) / (1 + a * (1 - t * t));
+            const float slopeAtU = 1 - t * t;
+            const float change = (size - u - a * t) / (1 + a * slopeAtU);
             u += change;
+            result = t + change * slopeAtU;  // Follows the tangent, which saves another tanh.
             if (std::fabs(change) < 1e-4f) break;  // The error is about the square of this.
         }
-        return std::copysign(fastTanh(u), b);
+        return std::copysign(result, b);
     }
 
     // The sound after two and after four stages.
