@@ -27,9 +27,12 @@ public:
     // Either callback may delete the screen.
     virtual ~WebScreen() = default;
 
-    // The parent is what the window system uses, an NSView on macOS.
+    // How many pixels of a window make one of a page, until the host tells. 1 where the system scales by itself.
+    static double systemScale();
+
+    // The parent is what the window system uses, an NSView on macOS and an HWND on Windows.
     virtual bool setParent(void* parent) = 0;
-    virtual void setSize(ScreenSize size) = 0;
+    virtual void setSize(ScreenSize size) = 0;  // In pixels of the window.
     // Visible from the start, because some hosts never ask for it.
     virtual void setVisible(bool visible) = 0;
     virtual void send(std::string_view text) = 0;

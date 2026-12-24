@@ -20,7 +20,8 @@
 #include "formats/edit_queue.h"
 #include "formats/midi_queue.h"
 #include "platform/handoff.h"
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
+#define REACT2AP_HAS_WINDOW 1
 #include "platform/file_dialog.h"
 #include "platform/web_screen.h"
 #endif
@@ -91,7 +92,7 @@ public:
 
     ~ClapPlugin() {
         hostParams = nullptr;  // The bridge ends open edits, but the host must not be called any more.
-#if defined(__APPLE__)
+#if defined(REACT2AP_HAS_WINDOW)
         destroyWindow(&plugin);
 #endif
     }
@@ -233,7 +234,7 @@ private:
     }
 
     static std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
-#if defined(__APPLE__)
+#if defined(REACT2AP_HAS_WINDOW)
         return openFileDialog({"wav", "aif", "aiff", "flac"}, [done = std::move(done)](auto file) {
             guarded([&] {
                 done(std::move(file));
@@ -246,17 +247,18 @@ private:
     }
 
     std::optional<ScreenSize> requestSize([[maybe_unused]] ScreenSize wanted) {
-#if defined(__APPLE__)
+#if defined(REACT2AP_HAS_WINDOW)
         if (!web) return {};
         const auto size = fitScreen(ui(), wanted);
         if (size == windowSize_) return size;
         const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI);
         hostChoseSize = false;
-        if (!hostGui || !hostGui->request_resize(host, size.width, size.height) || !web) return {};
+        const auto inWindow = toWindow(size);
+        if (!hostGui || !hostGui->request_resize(host, inWindow.width, inWindow.height) || !web) return {};
         // A host that agrees need not call set_size().
         if (!hostChoseSize) {
             windowSize_ = size;
-            web->setSize(size);
+            web->setSize(inWindow);
         }
         return windowSize_;
 #else
@@ -507,24 +509,24 @@ private:
         if (id == CLAP_EXT_TAIL) return &tail;
         if (id == CLAP_EXT_RENDER) return &render;
         if (id == screenExtension) return &screenCalls;
-#if defined(__APPLE__)
+#if defined(REACT2AP_HAS_WINDOW)
         static constexpr clap_plugin_gui_t gui{
             isWindowSupported,
             [](const clap_plugin_t*, const char** api, bool* isFloating) {
-                *api = CLAP_WINDOW_API_COCOA;
+                *api = windowApi;
                 *isFloating = false;
                 return true;
             },
             createWindow,
             destroyWindow,
-            [](const clap_plugin_t*, double) { return false; },  // The system scales.
+            setScale,
             windowSize,
             [](const clap_plugin_t* p) { return self(p).ui().resizable; },
             resizeHints,
             adjustWindow,
             resizeWindow,
             [](const clap_plugin_t* p, const clap_window_t* parent) {
-                return self(p).web && std::string_view(parent->api) == CLAP_WINDOW_API_COCOA && self(p).web->setParent(parent->cocoa);
+                return self(p).web && std::string_view(parent->api) == windowApi && self(p).web->setParent(parent->ptr);
             },
             [](const clap_plugin_t*, const clap_window_t*) { return false; },
             [](const clap_plugin_t*, const char*) {},
@@ -535,12 +537,41 @@ private:
         return nullptr;
     }
 
-#if defined(__APPLE__)
+#if defined(REACT2AP_HAS_WINDOW)
     // Only for a plugin that has a screen, as the others do not offer the extension.
     const UiInfo& ui() const { return *engine->graph().plugin.ui; }
 
+#if defined(_WIN32)
+    static constexpr const char* windowApi = CLAP_WINDOW_API_WIN32;
+#else
+    static constexpr const char* windowApi = CLAP_WINDOW_API_COCOA;
+#endif
+
+    // Hosts count pixels of the window, the graph and the screen those of the page.
+    ScreenSize toWindow(ScreenSize size) const {
+        const auto scaled = [&](uint32_t length) { return static_cast<uint32_t>(std::lround(length * scale)); };
+        return {scaled(size.width), scaled(size.height)};
+    }
+    ScreenSize toPage(ScreenSize size) const {
+        const auto scaled = [&](uint32_t length) { return static_cast<uint32_t>(std::lround(length / scale)); };
+        return {scaled(size.width), scaled(size.height)};
+    }
+
+    static bool setScale(const clap_plugin_t* p, double scale) {
+#if defined(_WIN32)
+        auto& me = self(p);
+        if (!(scale > 0)) return false;
+        me.scale = scale;
+        if (me.web) me.web->setSize(me.toWindow(me.windowSize_));
+        return true;
+#else
+        (void)p, (void)scale;
+        return false;  // The system scales.
+#endif
+    }
+
     static bool isWindowSupported(const clap_plugin_t*, const char* api, bool isFloating) {
-        return !isFloating && api && std::string_view(api) == CLAP_WINDOW_API_COCOA;
+        return !isFloating && api && std::string_view(api) == windowApi;
     }
 
     static bool createWindow(const clap_plugin_t* p, const char* api, bool isFloating) {
@@ -550,7 +581,7 @@ private:
         if (me.windowSize_ == ScreenSize{}) me.windowSize_ = {static_cast<uint32_t>(me.ui().width), static_cast<uint32_t>(me.ui().height)};
         me.windowSize_ = fitScreen(me.ui(), me.windowSize_);
         return guarded([&] {
-            me.web = WebScreen::create(me.bundle.resources / "ui", readDevServer(me.bundle.resources), me.windowSize_,
+            me.web = WebScreen::create(me.bundle.resources / "ui", readDevServer(me.bundle.resources), me.toWindow(me.windowSize_),
                                        {[p](std::string_view text) { receiveFromScreen(p, text.data(), text.size()); },
                                         [p](double seconds) { updateScreen(p, seconds); }});
             if (me.web && openScreen(p, me.web.get(), [](void* context, const char* text, size_t size) {
@@ -571,8 +602,9 @@ private:
 
     static bool windowSize(const clap_plugin_t* p, uint32_t* width, uint32_t* height) {
         if (!self(p).web) return false;
-        *width = self(p).windowSize_.width;
-        *height = self(p).windowSize_.height;
+        const auto size = self(p).toWindow(self(p).windowSize_);
+        *width = size.width;
+        *height = size.height;
         return true;
     }
 
@@ -589,7 +621,8 @@ private:
     }
 
     static bool adjustWindow(const clap_plugin_t* p, uint32_t* width, uint32_t* height) {
-        const auto size = fitScreen(self(p).ui(), {*width, *height});
+        const auto& me = self(p);
+        const auto size = me.toWindow(fitScreen(me.ui(), me.toPage({*width, *height})));
         *width = size.width;
         *height = size.height;
         return true;
@@ -600,9 +633,13 @@ private:
         auto& me = self(p);
         if (!me.web) return false;
         me.hostChoseSize = true;
-        me.windowSize_ = fitScreen(me.ui(), {width, height});
-        me.web->setSize(me.windowSize_);
-        return me.windowSize_ == ScreenSize{width, height};
+        me.windowSize_ = fitScreen(me.ui(), me.toPage({width, height}));
+        const auto size = me.toWindow(me.windowSize_);
+        // With a scale, not every size of the window is a whole number of the page's pixels.
+        const auto isClose = [&](uint32_t a, uint32_t b) { return a == b || (me.scale != 1 && std::max(a, b) - std::min(a, b) <= me.scale); };
+        const bool fits = isClose(size.width, width) && isClose(size.height, height);
+        me.web->setSize(fits ? ScreenSize{width, height} : size);
+        return fits;
     }
 
     static bool showWindow(const clap_plugin_t* p, bool visible) {
@@ -842,9 +879,10 @@ private:
     EditQueue edits;
     void* screen = nullptr;
     void(CLAP_ABI* sendToScreen)(void* context, const char* text, size_t size) = nullptr;  // Null without a screen.
-#if defined(__APPLE__)
+#if defined(REACT2AP_HAS_WINDOW)
     std::unique_ptr<WebScreen> web;  // Only while the window is open.
-    ScreenSize windowSize_;
+    ScreenSize windowSize_;  // In pixels of the page.
+    double scale = WebScreen::systemScale();
     bool hostChoseSize = false;  // Since the last request for a size.
 #endif
     std::optional<Bridge> bridge;  // Last, because it uses the members above until its end.

@@ -72,6 +72,9 @@ if(APPLE)
   add_dependencies(react2ap_tests react2ap_auv3_module)
   target_compile_definitions(react2ap_tests PRIVATE REACT2AP_AUV3_BINARY="$<TARGET_FILE:react2ap_auv3_module>")
 endif()
+if(WIN32)
+  target_sources(react2ap_tests PRIVATE web_screen_win_test.cpp)
+endif()
 target_include_directories(react2ap_tests PRIVATE . ${PROJECT_SOURCE_DIR})
 target_compile_definitions(react2ap_tests PRIVATE
   REACT2AP_CONTRACTS_DIR="${PROJECT_SOURCE_DIR}/contracts"

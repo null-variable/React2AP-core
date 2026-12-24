@@ -147,6 +147,10 @@ if(APPLE)
   target_sources(react2ap_plugin PRIVATE src/platform/file_dialog_mac.mm src/platform/web_screen_mac.mm)
   target_link_libraries(react2ap_plugin PUBLIC
     "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework WebKit")
+elseif(WIN32)
+  target_sources(react2ap_plugin PRIVATE src/platform/file_dialog_win.cpp src/platform/web_screen_win.cpp)
+  target_compile_definitions(react2ap_plugin PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+  target_link_libraries(react2ap_plugin PUBLIC gdi32 ole32 shell32 user32 uuid)
 endif()
 
 # The plugin binary, the same for every plugin. The build tool adds graph.json and the screen to it.

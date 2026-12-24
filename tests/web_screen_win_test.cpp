@@ -1,0 +1,154 @@
+// Opens the window of the built plugin with a real page in it.
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "clap_host.h"
+#include "doctest/doctest.h"
+#include "formats/clap_plugin.h"
+#include "screen_page.h"
+
+using namespace react2ap;
+using namespace react2ap::test;
+
+namespace {
+
+// Handles messages until `isDone`, for 30 seconds at most.
+template <typename Done>
+bool runUntil(Done&& isDone) {
+    for (int i = 0; i < 3000; ++i) {
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (isDone()) return true;
+        Sleep(10);
+    }
+    return false;
+}
+
+struct Window {
+    explicit Window(Host& newHost) : host(newHost), gui(host.extension<clap_plugin_gui_t>(CLAP_EXT_GUI)) {
+        const auto ui = host.folder / "Contents" / "Resources" / "ui";
+        fs::create_directories(ui);
+        std::ofstream(ui / "index.html", std::ios::binary) << page;
+        std::ofstream(ui / "app.js", std::ios::binary) << script;
+        window = CreateWindowExW(0, L"STATIC", L"Test", WS_OVERLAPPEDWINDOW, 0, 0, 800, 600, nullptr, nullptr, nullptr, nullptr);
+        REQUIRE(window);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+    ~Window() {
+        gui->destroy(host.plugin);
+        DestroyWindow(window);
+    }
+
+    bool open() {
+        clap_window_t parent{};
+        parent.api = CLAP_WINDOW_API_WIN32;
+        parent.win32 = window;
+        return gui->create(host.plugin, CLAP_WINDOW_API_WIN32, false) && gui->set_scale(host.plugin, 1) &&
+               gui->set_parent(host.plugin, &parent) && gui->show(host.plugin);
+    }
+
+    SIZE shown() const {
+        RECT area{};
+        GetClientRect(GetWindow(window, GW_CHILD), &area);
+        return {area.right, area.bottom};
+    }
+
+    Host& host;
+    const clap_plugin_gui_t* gui;
+    HWND window;
+};
+
+// The visible file dialog of this process.
+HWND findDialog() {
+    HWND found = nullptr;
+    EnumWindows([](HWND window, LPARAM result) -> BOOL {
+        DWORD process = 0;
+        wchar_t name[16]{};
+        GetWindowThreadProcessId(window, &process);
+        GetClassNameW(window, name, 16);
+        if (process != GetCurrentProcessId() || !IsWindowVisible(window) || std::wstring(name) != L"#32770") return TRUE;
+        *reinterpret_cast<HWND*>(result) = window;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&found));
+    return found;
+}
+
+}  // namespace
+
+TEST_CASE("the plugin's window shows its page on Windows") {
+    Host host(leveled().json());
+    Window window(host);
+    REQUIRE(window.open());
+    std::string saved;
+    REQUIRE(runUntil([&] {
+        saved = host.save();
+        return saved.find("done|") != std::string::npos;
+    }));
+    // Missing files and files outside of the folder are refused, and the frame did not load.
+    CHECK_MESSAGE(saved.find("done|true|true|false|") != std::string::npos, saved);
+    CHECK(host.value("level") == doctest::Approx(0.5));
+}
+
+TEST_CASE("the plugin's window follows the scale of the display") {
+    Host host(replaceAll(leveled().json(), R"("aspectRatio":null)", R"("aspectRatio":[16,10])"));
+    Window window(host);
+    const auto* gui = window.gui;
+    CHECK(gui->is_api_supported(host.plugin, CLAP_WINDOW_API_WIN32, false));
+    CHECK(!gui->is_api_supported(host.plugin, CLAP_WINDOW_API_WIN32, true));
+    REQUIRE(window.open());
+    uint32_t width = 0, height = 0;
+    REQUIRE(gui->get_size(host.plugin, &width, &height));
+    CHECK(width == 640);
+    CHECK(height == 400);
+    CHECK(window.shown().cx == 640);
+
+    CHECK(gui->set_scale(host.plugin, 1.5));
+    REQUIRE(gui->get_size(host.plugin, &width, &height));
+    CHECK(width == 960);
+    CHECK(height == 600);
+    CHECK(window.shown().cx == 960);
+    CHECK(gui->set_size(host.plugin, 1200, 750));
+    CHECK(window.shown().cx == 1200);
+    CHECK(window.shown().cy == 750);
+    CHECK(!gui->set_size(host.plugin, 1200, 1500));
+}
+
+TEST_CASE("the plugin opens and closes the file dialog of Windows") {
+    auto document = leveled();
+    document.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
+    Host host(document.json());
+    Window window(host);
+    const auto* calls = host.extension<ScreenExtension>(screenExtension);
+    REQUIRE(window.open());
+    std::vector<std::string> answers;
+    REQUIRE(calls->open(host.plugin, &answers, [](void* context, const char* text, size_t size) {
+        static_cast<std::vector<std::string>*>(context)->emplace_back(text, size);
+    }));
+    const auto say = [&](const std::string& text) { calls->receive(host.plugin, text.data(), text.size()); };
+    const auto choose = [&](int req) {
+        say(R"({"v":1,"t":"call","req":)" + std::to_string(req) + R"(,"method":"resource.choose","args":{"id":"room"}})");
+    };
+    const auto has = [&](const std::string& part) {
+        for (const auto& answer : answers)
+            if (answer.find(part) != std::string::npos) return true;
+        return false;
+    };
+    say(R"({"v":1,"t":"ready","protocol":"1.0","sdk":"1.0.0"})");
+
+    choose(1);
+    REQUIRE(runUntil([] { return findDialog() != nullptr; }));
+    PostMessageW(findDialog(), WM_COMMAND, IDCANCEL, 0);
+    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }));
+    CHECK(runUntil([] { return findDialog() == nullptr; }));
+
+    // Closing the window closes the dialog, and nobody gets an answer.
+    choose(2);
+    REQUIRE(runUntil([] { return findDialog() != nullptr; }));
+    window.gui->destroy(host.plugin);
+    CHECK(runUntil([] { return findDialog() == nullptr; }));
+    CHECK(!has(R"("req":2)"));
+}

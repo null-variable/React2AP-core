@@ -132,4 +132,6 @@ std::unique_ptr<WebScreen> WebScreen::create(const std::filesystem::path& folder
     return screen;
 }
 
+double WebScreen::systemScale() { return 1; }
+
 }  // namespace react2ap
