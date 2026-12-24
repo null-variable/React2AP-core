@@ -21,7 +21,7 @@
 #include "formats/midi_queue.h"
 #include "platform/handoff.h"
 #include "platform/realtime.h"
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
 #define REACT2AP_HAS_WINDOW 1
 #include "platform/file_dialog.h"
 #include "platform/web_screen.h"
@@ -194,7 +194,7 @@ private:
                                        },
                                        [push](size_t i) { push(Edit::Kind::end, i, 0); }, [this] { markDirty(); },
                                        [this](ScreenSize wanted) { return requestSize(wanted); },
-                                       [](FileDialog::Done done) { return openDialog(std::move(done)); },
+                                       [this](FileDialog::Done done) { return openDialog(std::move(done)); },
                                        [this] {
                                            stateReplaced();
                                            markDirty();
@@ -234,14 +234,20 @@ private:
         return result;
     }
 
-    static std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
+    std::unique_ptr<FileDialog> openDialog([[maybe_unused]] FileDialog::Done done) {
 #if defined(REACT2AP_HAS_WINDOW)
-        return openFileDialog({"wav", "aif", "aiff", "flac"}, [done = std::move(done)](auto file) {
+        const std::vector<std::string> extensions{"wav", "aif", "aiff", "flac"};
+        auto guardedDone = [done = std::move(done)](auto file) {
             guarded([&] {
                 done(std::move(file));
                 return true;
             });
-        });
+        };
+#if defined(__linux__)
+        return web ? web->openFileDialog(extensions, std::move(guardedDone)) : nullptr;
+#else
+        return openFileDialog(extensions, std::move(guardedDone));
+#endif
 #else
         return nullptr;
 #endif
@@ -534,6 +540,17 @@ private:
             [](const clap_plugin_t* p) { return showWindow(p, true); },
             [](const clap_plugin_t* p) { return showWindow(p, false); }};
         if (id == CLAP_EXT_GUI && engine && engine->graph().plugin.ui) return &gui;
+#if defined(__linux__)
+        static constexpr clap_plugin_timer_support_t timers{[](const clap_plugin_t* p, clap_id timer) {
+            if (!self(p).frameTimer || timer != *self(p).frameTimer) return;
+            self(p).receiveFromWeb();  // For hosts that do not watch the socket.
+            if (self(p).web) self(p).web->frame();
+        }};
+        static constexpr clap_plugin_posix_fd_support_t descriptors{
+            [](const clap_plugin_t* p, int, clap_posix_fd_flags_t) { self(p).receiveFromWeb(); }};
+        if (id == CLAP_EXT_TIMER_SUPPORT) return &timers;
+        if (id == CLAP_EXT_POSIX_FD_SUPPORT) return &descriptors;
+#endif
 #endif
         return nullptr;
     }
@@ -544,6 +561,38 @@ private:
 
 #if defined(_WIN32)
     static constexpr const char* windowApi = CLAP_WINDOW_API_WIN32;
+#elif defined(__linux__)
+    static constexpr const char* windowApi = CLAP_WINDOW_API_X11;
+    static constexpr uint32_t frameMilliseconds = 16;
+
+    // The host's event loop runs the screen. Without a timer there it would never move.
+    bool watchWeb() {
+        web->setScale(scale);
+        const auto* timers = hostExtension<clap_host_timer_support_t>(CLAP_EXT_TIMER_SUPPORT);
+        clap_id timer = CLAP_INVALID_ID;
+        if (!timers || !timers->register_timer(host, frameMilliseconds, &timer)) return false;
+        frameTimer = timer;
+        const auto* descriptors = hostExtension<clap_host_posix_fd_support_t>(CLAP_EXT_POSIX_FD_SUPPORT);
+        if (descriptors && descriptors->register_fd(host, web->descriptor(), CLAP_POSIX_FD_READ | CLAP_POSIX_FD_ERROR))
+            watched = web->descriptor();
+        return true;
+    }
+
+    void unwatchSocket() {
+        if (watched) hostExtension<clap_host_posix_fd_support_t>(CLAP_EXT_POSIX_FD_SUPPORT)->unregister_fd(host, *watched);
+        watched.reset();
+    }
+
+    void unwatchWeb() {
+        unwatchSocket();
+        if (frameTimer) hostExtension<clap_host_timer_support_t>(CLAP_EXT_TIMER_SUPPORT)->unregister_timer(host, *frameTimer);
+        frameTimer.reset();
+    }
+
+    void receiveFromWeb() {
+        // A closed socket can always be read, so the host would call without end.
+        if (web && !web->receive()) unwatchSocket();
+    }
 #else
     static constexpr const char* windowApi = CLAP_WINDOW_API_COCOA;
 #endif
@@ -559,10 +608,13 @@ private:
     }
 
     static bool setScale(const clap_plugin_t* p, double scale) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
         auto& me = self(p);
         if (!(scale > 0)) return false;
         me.scale = scale;
+#if defined(__linux__)
+        if (me.web) me.web->setScale(scale);
+#endif
         if (me.web) me.web->setSize(me.toWindow(me.windowSize_));
         return true;
 #else
@@ -587,8 +639,14 @@ private:
                                         [p](double seconds) { updateScreen(p, seconds); }});
             if (me.web && openScreen(p, me.web.get(), [](void* context, const char* text, size_t size) {
                     static_cast<WebScreen*>(context)->send({text, size});
-                }))
+                })) {
+#if defined(__linux__)
+                if (me.watchWeb()) return true;
+                closeScreen(p);
+#else
                 return true;
+#endif
+            }
             me.web.reset();
             return false;
         });
@@ -597,6 +655,9 @@ private:
     static void destroyWindow(const clap_plugin_t* p) {
         auto& me = self(p);
         if (!me.web) return;
+#if defined(__linux__)
+        me.unwatchWeb();
+#endif
         closeScreen(p);
         me.web.reset();
     }
@@ -885,6 +946,10 @@ private:
     ScreenSize windowSize_;  // In pixels of the page.
     double scale = WebScreen::systemScale();
     bool hostChoseSize = false;  // Since the last request for a size.
+#if defined(__linux__)
+    std::optional<clap_id> frameTimer;  // While the window is open, as the next one.
+    std::optional<int> watched;         // The socket, when the host watches it.
+#endif
 #endif
     std::optional<Bridge> bridge;  // Last, because it uses the members above until its end.
 };

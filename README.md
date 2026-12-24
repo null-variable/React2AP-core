@@ -4,7 +4,7 @@ The C++ audio engine of React2AP (React to Audio Plugin), an SDK for building au
 TypeScript and React. The engine runs the audio graph that a plugin describes in `graph.json`.
 
 > Early development. The engine, its first blocks and the CLAP, VST3, AUv2 and AUv3 plugins exist.
-> They run on macOS and Windows.
+> They run on macOS and Windows. On Linux the CLAP and VST3 plugins run when built from source.
 
 ## Development
 
@@ -15,6 +15,16 @@ cmake --preset debug
 cmake --build --preset debug
 ./build/debug/tests/react2ap_tests
 ```
+
+On Linux it also needs GTK 3 and WebKitGTK, and the tests need an X server:
+
+```sh
+sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev libxtst-dev xvfb dbus
+xvfb-run -a -s "-screen 0 1600x1200x24 -noreset" dbus-run-session -- ./build/debug/tests/react2ap_tests
+```
+
+There the program `react2ap_screen` shows the screen of a plugin, which looks for it in its `Resources` folder.
+Without it the plugin makes sound but has no window.
 
 Presets: `debug`, `asan` (address and undefined behaviour sanitizers), `tsan` (thread
 sanitizer), `rtsan` (stops when the audio thread allocates, locks or waits), `fuzz` and `release`.

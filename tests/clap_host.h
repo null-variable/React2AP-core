@@ -62,6 +62,20 @@ public:
                                              },
                                              [](const clap_host_t*) { return false; }, [](const clap_host_t*) { return false; },
                                              [](const clap_host_t*, bool) {}};
+            static const clap_host_timer_support_t timer{[](const clap_host_t* h, uint32_t, clap_id* added) {
+                                                             of(h).timers.push_back(*added = ++of(h).lastTimer);
+                                                             return true;
+                                                         },
+                                                         [](const clap_host_t* h, clap_id old) { return std::erase(of(h).timers, old) > 0; }};
+            static const clap_host_posix_fd_support_t descriptor{
+                [](const clap_host_t* h, int added, clap_posix_fd_flags_t) {
+                    of(h).descriptors.push_back(added);
+                    return true;
+                },
+                [](const clap_host_t*, int, clap_posix_fd_flags_t) { return true; },
+                [](const clap_host_t* h, int old) { return std::erase(of(h).descriptors, old) > 0; }};
+            if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timer;
+            if (!std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT)) return &descriptor;
             if (!std::strcmp(id, CLAP_EXT_GUI)) return &gui;
             if (!std::strcmp(id, CLAP_EXT_STATE)) return &state;
             if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &latency;
@@ -199,6 +213,9 @@ public:
     std::vector<double> sentValues;                          // Of the value events.
     std::string logged;
     std::function<bool(uint32_t width, uint32_t height)> resize;  // Refuses while empty.
+    std::vector<clap_id> timers;   // Registered now, as the next ones. The test has to call the plugin.
+    std::vector<int> descriptors;
+    clap_id lastTimer = 0;
     fs::path folder;  // The plugin's bundle.
     const clap_event_transport_t* transport = nullptr;  // For every buffer.
     std::vector<clap_event_midi_t> midiIn, midiOut;     // Timed from the start of a run.

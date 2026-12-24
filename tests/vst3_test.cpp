@@ -18,6 +18,14 @@
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #if defined(__APPLE__)
 #include "test_view.h"
+#elif defined(__linux__)
+#include <poll.h>
+
+#include <chrono>
+
+#include "screen_page.h"
+// Last, because of its macros.
+#include <X11/Xlib.h>
 #endif
 
 using namespace react2ap;
@@ -320,6 +328,96 @@ TEST_CASE("the vst3 view shows the plugin's screen") {
         view = nullptr;
         CHECK(parent.children() == 0);
     }
+}
+#endif
+
+#if defined(__linux__)
+namespace {
+
+// The event loop of a host, which it offers through the frame. Lives on the stack like the frame above.
+class RunLoopFrame final : public Steinberg::IPlugFrame, public Steinberg::Linux::IRunLoop {
+public:
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView* view, Steinberg::ViewRect* size) override {
+        return view->onSize(size);
+    }
+    Steinberg::tresult PLUGIN_API registerEventHandler(Steinberg::Linux::IEventHandler* handler,
+                                                       Steinberg::Linux::FileDescriptor descriptor) override {
+        handlers.emplace_back(handler, descriptor);
+        return kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API unregisterEventHandler(Steinberg::Linux::IEventHandler* handler) override {
+        std::erase_if(handlers, [&](const auto& entry) { return entry.first == handler; });
+        return kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API registerTimer(Steinberg::Linux::ITimerHandler* timer, Steinberg::Linux::TimerInterval) override {
+        timers.push_back(timer);
+        return kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API unregisterTimer(Steinberg::Linux::ITimerHandler* timer) override {
+        std::erase(timers, timer);
+        return kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID id, void** object) override {
+        const bool isLoop = Steinberg::FUnknownPrivate::iidEqual(id, Steinberg::Linux::IRunLoop_iid);
+        *object = isLoop ? static_cast<Steinberg::Linux::IRunLoop*>(this) : nullptr;
+        return isLoop ? kResultOk : Steinberg::kNoInterface;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+    Steinberg::uint32 PLUGIN_API release() override { return 1; }
+
+    // Until `isDone`, for 30 seconds at most.
+    template <typename Done>
+    bool runUntil(Done&& isDone) {
+        for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30); std::chrono::steady_clock::now() < end;) {
+            for (const auto& [handler, descriptor] : std::vector(handlers)) {
+                pollfd wanted{descriptor, POLLIN, 0};
+                if (poll(&wanted, 1, 0) > 0) handler->onFDIsSet(descriptor);
+            }
+            for (auto* timer : std::vector(timers)) timer->onTimer();
+            if (isDone()) return true;
+            poll(nullptr, 0, 10);
+        }
+        return false;
+    }
+
+    std::vector<std::pair<Steinberg::Linux::IEventHandler*, int>> handlers;
+    std::vector<Steinberg::Linux::ITimerHandler*> timers;
+};
+
+}  // namespace
+
+TEST_CASE("the vst3 view shows the plugin's screen on Linux") {
+    Display* display = XOpenDisplay(nullptr);
+    REQUIRE_MESSAGE(display, "This test needs an X server. Run it with xvfb-run.");
+    const auto window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 800, 600, 0, 0, 0);
+    XMapWindow(display, window);
+    XSync(display, 0);
+    {
+        RunLoopFrame frame;
+        Vst3Host host(leveled().json());
+        const auto resources = host.bundle.folder / "React2AP.vst3" / "Contents" / "Resources";
+        fs::create_directories(resources / "ui");
+        std::ofstream(resources / "ui" / "index.html", std::ios::binary) << page;
+        std::ofstream(resources / "ui" / "app.js", std::ios::binary) << script;
+        fs::create_symlink(REACT2AP_SCREEN_BINARY, resources / "react2ap_screen");
+
+        auto view = Steinberg::owned(host.controller->createView(Vst::ViewType::kEditor));
+        REQUIRE(view);
+        CHECK(view->isPlatformTypeSupported(Steinberg::kPlatformTypeX11EmbedWindowID) == kResultOk);
+        REQUIRE(view->setFrame(&frame) == kResultOk);
+        Steinberg::ViewRect size;
+        REQUIRE(view->getSize(&size) == kResultOk);
+        REQUIRE(view->attached(reinterpret_cast<void*>(window), Steinberg::kPlatformTypeX11EmbedWindowID) == kResultOk);
+        CHECK(!frame.handlers.empty());
+        CHECK(frame.runUntil([&] { return host.save().find("done|") != std::string::npos; }));
+        CHECK(view->removed() == kResultOk);
+        view->setFrame(nullptr);
+        view = nullptr;
+        CHECK(frame.handlers.empty());
+        CHECK(frame.timers.empty());
+    }
+    XDestroyWindow(display, window);
+    XCloseDisplay(display);
 }
 #endif
 

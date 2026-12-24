@@ -155,6 +155,15 @@ elseif(WIN32)
   target_sources(react2ap_plugin PRIVATE src/platform/file_dialog_win.cpp src/platform/web_screen_win.cpp)
   target_compile_definitions(react2ap_plugin PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
   target_link_libraries(react2ap_plugin PUBLIC gdi32 ole32 shell32 user32 uuid)
+else()
+  target_sources(react2ap_plugin PRIVATE src/platform/web_screen_linux.cpp)
+  target_link_libraries(react2ap_plugin PUBLIC ${CMAKE_DL_LIBS})
+
+  # Shows the screen for the plugin, which has it in its resources and does not use GTK itself.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(react2ap_gtk REQUIRED IMPORTED_TARGET webkit2gtk-4.1 gtk+-3.0 x11)
+  add_executable(react2ap_screen apps/screen/main_linux.cpp)
+  target_link_libraries(react2ap_screen PRIVATE react2ap_bridge react2ap_choc PkgConfig::react2ap_gtk)
 endif()
 
 # The plugin binary, the same for every plugin. The build tool adds graph.json and the screen to it.
