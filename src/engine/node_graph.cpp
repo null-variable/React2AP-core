@@ -200,7 +200,7 @@ void NodeGraph::buildSetting(RuntimeNode& n, const SettingSpec& spec) {
         n.bindings.push_back(std::move(binding));
         return;
     } else if (const auto* resource = std::get_if<ResourceRef>(&found->second)) {
-        setting.impulse = &timeline.impulses[static_cast<size_t>(graph.findResource(resource->id) - graph.resources.data())];
+        setting.resource = &timeline.resources[static_cast<size_t>(graph.findResource(resource->id) - graph.resources.data())];
         return;
     }
     setting.maximum = setting.points[0];

@@ -86,6 +86,7 @@ add_library(react2ap_engine STATIC
   src/blocks/voice/voice.cpp
   src/blocks/voices/voices.cpp
   src/blocks/waveshaper/waveshaper.cpp
+  src/blocks/wavetable/wavetable.cpp
   src/dsp/fft.cpp
   src/engine/catalog.cpp
   src/engine/catalog_json.cpp
@@ -104,6 +105,7 @@ add_library(react2ap_engine STATIC
   src/platform/background.cpp
   src/platform/realtime_pool.cpp
   src/resources/impulse.cpp
+  src/resources/wavetable.cpp
 )
 target_include_directories(react2ap_engine PUBLIC src)
 target_compile_definitions(react2ap_engine PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")

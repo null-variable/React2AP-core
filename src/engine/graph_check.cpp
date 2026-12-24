@@ -35,7 +35,9 @@ bool usesSubgraph(const Node& node) {
 }
 
 // Whether the block needs the note of a voice.
-bool needsVoice(const Node& node) { return node.type == "voice" || node.type == "oscillator" || node.type == "fm"; }
+bool needsVoice(const Node& node) {
+    return node.type == "voice" || node.type == "oscillator" || node.type == "wavetable" || node.type == "fm";
+}
 
 class Checker {
 public:

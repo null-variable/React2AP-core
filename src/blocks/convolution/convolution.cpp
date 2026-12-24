@@ -14,6 +14,7 @@
 #include "dsp/partitioned_convolver.h"
 #include "platform/background.h"
 #include "resources/impulse.h"
+#include "resources/resource_slot.h"
 
 namespace react2ap {
 namespace {
@@ -136,7 +137,7 @@ private:
     };
 
     Wanted wantedAt(int segment) const {
-        return {impulse.impulse->version(),
+        return {impulse.resource->impulse.version(),
                 {start.segmentStart(segment), length.segmentStart(segment), stretch.segmentStart(segment),
                  normalize.value() != 0}};
     }
@@ -155,7 +156,7 @@ private:
     // Slow. Also frees the filter that was there, so that the audio thread never has to.
     void build(Filter& filter) {
         filter = {};
-        const auto source = impulse.impulse->get();
+        const auto source = impulse.resource->impulse.get();
         if (!source) return;
         const auto taps = shapeImpulse(*source, requested.shape, sampleRate);
         filter.convolver = std::make_unique<PartitionedConvolver>(taps, lag);

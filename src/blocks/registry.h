@@ -63,5 +63,6 @@ std::unique_ptr<Block> makeVibrato(const Settings& settings);
 std::unique_ptr<Block> makeVoice(const Settings& settings);
 std::unique_ptr<Block> makeVoices(const Settings& settings);
 std::unique_ptr<Block> makeWaveshaper(const Settings& settings);
+std::unique_ptr<Block> makeWavetable(const Settings& settings);
 
 }  // namespace react2ap

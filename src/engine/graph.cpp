@@ -637,7 +637,7 @@ private:
         }
         if (v.hasObjectMember("resource")) {
             if (!checkFields(v, path, {"resource"}) || !accepts(acceptsResource)) return {};
-            return readResourceRef(v["resource"], path + ".resource");
+            return readResourceRef(v["resource"], path + ".resource", spec.resourceKind);
         }
         if (v.hasObjectMember("mod")) {
             if (spec.changesLatency) {
@@ -702,7 +702,7 @@ private:
         return ParamRef{std::move(id)};
     }
 
-    std::optional<SettingValue> readResourceRef(const ValueView& v, const std::string& path) {
+    std::optional<SettingValue> readResourceRef(const ValueView& v, const std::string& path, ResourceKind kind) {
         auto id = readIdentifier(v, path);
         if (id.empty()) return {};
         const auto* resource = graph.findResource(id);
@@ -710,9 +710,8 @@ private:
             fail("E_PARAM_REF", path, "No such resource: " + id);
             return {};
         }
-        // Impulse responses are the only resources the current blocks take.
-        if (resource->kind != ResourceKind::impulse) {
-            fail("E_UNIT", path, "Expected an impulse resource");
+        if (resource->kind != kind) {
+            fail("E_UNIT", path, std::string("Expected a resource of the kind ") + resourceKindNames[static_cast<size_t>(kind)]);
             return {};
         }
         return SettingValue{ResourceRef{std::move(id)}};

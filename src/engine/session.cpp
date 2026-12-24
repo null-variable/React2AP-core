@@ -8,6 +8,7 @@
 #include "engine/json.h"
 #include "platform/files.h"
 #include "resources/impulse.h"
+#include "resources/wavetable.h"
 
 namespace react2ap {
 namespace {
@@ -47,7 +48,7 @@ void Session::finishLoading() {
 
 const Resource* Session::findChoosable(std::string_view id) const {
     const auto* found = engine.graph().findResource(id);
-    return found && found->userSelectable && found->kind == ResourceKind::impulse ? found : nullptr;
+    return found && found->userSelectable && found->kind != ResourceKind::sample ? found : nullptr;
 }
 
 bool Session::chooseFile(std::string_view resource, const std::filesystem::path& file) {
@@ -145,7 +146,7 @@ void Session::useResource(size_t index) {
     const auto& spec = engine.graph().resources[index];
     const auto& wanted = state.resources[index];
     auto& slot = slots[index];
-    if (spec.kind != ResourceKind::impulse) return;
+    if (spec.kind == ResourceKind::sample) return;  // No block takes samples yet.
 
     const auto stop = [&](ResourceStatus status) {
         ++slot.ticket;
@@ -154,7 +155,7 @@ void Session::useResource(size_t index) {
         slot.problem.clear();
         if (status == ResourceStatus::ready) return;
         slot.playing.reset();
-        engine.setImpulse(spec.id, nullptr);
+        play(index, {});
     };
     Job next;
     switch (wanted.source) {
@@ -175,6 +176,13 @@ void Session::useResource(size_t index) {
             break;
     }
     request(index, std::move(next));
+}
+
+// Hands the content to the engine, which ignores the one of the other kind.
+void Session::play(size_t index, const Job& loaded) {
+    const auto& id = engine.graph().resources[index].id;
+    engine.setImpulse(id, loaded.impulse);
+    engine.setWavetable(id, loaded.wavetable);
 }
 
 void Session::request(size_t index, Job next) {
@@ -203,8 +211,10 @@ void Session::startNext() {
 void Session::load() {
     try {
         if (!job.file) job.file = readFile(job.path);
-        if (job.file) job.impulse = decodeImpulse(job.file->bytes, job.message);
-        else job.missing = true;
+        if (!job.file) job.missing = true;
+        else if (engine.graph().resources[job.resource].kind == ResourceKind::wavetable)
+            job.wavetable = decodeWavetable(job.file->bytes, job.message);
+        else job.impulse = decodeImpulse(job.file->bytes, job.message);
     } catch (const std::exception& e) {  // Out of memory.
         job.message = e.what();
     }
@@ -226,12 +236,13 @@ void Session::finish() {
         filesChanged = true;
         if (done.chosen) choiceSaved = true;
     }
-    slot.status = done.impulse ? ResourceStatus::ready : done.missing ? ResourceStatus::missing : ResourceStatus::failed;
-    slot.problem = done.impulse || done.missing ? std::string() : done.message;
+    const bool loaded = done.impulse || done.wavetable;
+    slot.status = loaded ? ResourceStatus::ready : done.missing ? ResourceStatus::missing : ResourceStatus::failed;
+    slot.problem = loaded || done.missing ? std::string() : done.message;
     slot.playing.reset();
-    if (done.impulse) slot.playing = done.file->hash;
+    if (loaded) slot.playing = done.file->hash;
     slot.playsDefault = current.source == ResourceSource::default_;
-    engine.setImpulse(engine.graph().resources[done.resource].id, done.impulse);
+    play(done.resource, done);
 }
 
 // Turns the largest files into paths until the rest is small enough. Files that came with a state have

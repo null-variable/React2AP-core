@@ -13,6 +13,7 @@
 #include "engine/engine.h"
 #include "graph_json.h"
 #include "resources/impulse.h"
+#include "resources/wavetable.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -73,7 +74,8 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
         d.edges = edge("input_keys:midiOut", "n:midiIn") + "," + edge("n:out", "output_main:in");
     }
     d.subgraphs = entry.subgraphs;
-    d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true})";
+    d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true},)"
+                  R"({"id":"waves","kind":"wavetable","default":null,"userSelectable":true})";
     if (!entry.stream.empty())
         d.streams = R"({"id":"s","node":"n","kind":")" + entry.stream + (entry.stream == "spectrum" ? R"(","size":2048})" : "\"}");
     auto parsed = parseGraph(d.json());
@@ -85,6 +87,7 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     impulse->channels.assign(2, noise(3 * sampleRate));
     impulse->sampleRate = sampleRate;
     engine->setImpulse("room", impulse);
+    engine->setWavetable("waves", std::make_shared<Wavetable>(noise(size_t{2048} * maxWavetableFrames), 2048));
     engine->setSubscribed("s", !entry.stream.empty());
     engine->activate(sampleRate, bufferSize);
 
@@ -155,6 +158,11 @@ int main() {
         {"gain, by a correlation", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "correlation"), true},
         {"oscillator, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
          subgraph("body", node("o", "oscillator"), edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
+         "", "", false, 16},
+        // Between two frames, so that both are read.
+        {"wavetable, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
+         subgraph("body", node("o", "wavetable", R"("table":{"resource":"waves"},"position":{"const":50})"),
+                  edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
          "", "", false, 16},
         {"fm, 16 voices", "voices", R"("subgraph":{"const":"body"})", 3.2,
          subgraph("body",

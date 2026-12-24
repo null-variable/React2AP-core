@@ -1,14 +1,10 @@
-// Impulse responses: decoding files, holding what a resource currently is, and shaping it for use.
+// Impulse responses: decoding files and shaping them for use.
 #pragma once
 
-#include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
-#include <mutex>
 #include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace react2ap {
@@ -40,31 +36,5 @@ struct ImpulseShape {
 
 // The filter taps for a sample rate, one set for each channel. Slow, like decodeImpulse.
 std::vector<std::vector<float>> shapeImpulse(const Impulse& impulse, const ImpulseShape& shape, double sampleRate);
-
-// The current content of one impulse resource, null while it is empty.
-class ImpulseSlot {
-public:
-    // Not for the audio thread, which only watches the version.
-    void set(std::shared_ptr<const Impulse> impulse) {
-        {
-            const std::lock_guard lock(mutex);
-            current.swap(impulse);
-        }
-        changes.fetch_add(1, std::memory_order_release);
-    }
-
-    std::shared_ptr<const Impulse> get() const {
-        const std::lock_guard lock(mutex);
-        return current;
-    }
-
-    // Any thread. Goes up with every change.
-    uint32_t version() const { return changes.load(std::memory_order_acquire); }
-
-private:
-    mutable std::mutex mutex;
-    std::shared_ptr<const Impulse> current;
-    std::atomic<uint32_t> changes{0};
-};
 
 }  // namespace react2ap

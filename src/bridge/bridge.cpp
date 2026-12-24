@@ -24,7 +24,6 @@ constexpr std::string_view transportTopic = "transport", positionTopic = "transp
 constexpr const char* typeNames[] = {"float", "int", "bool", "choice"};
 constexpr const char* scaleNames[] = {"linear", "log", "skew"};
 constexpr const char* pluginKindNames[] = {"effect", "instrument", "midi"};
-constexpr const char* resourceKindNames[] = {"impulse", "sample", "wavetable"};
 constexpr const char* statusNames[] = {"empty", "loading", "ready", "missing", "failed"};
 constexpr const char* streamKindNames[] = {"spectrum", "meter", "waveform", "correlation", "modValue"};
 

@@ -42,6 +42,7 @@ add_executable(react2ap_tests
   versions_test.cpp
   voices_test.cpp
   vst3_test.cpp
+  wavetable_test.cpp
 )
 target_link_libraries(react2ap_tests PRIVATE react2ap_hosting react2ap_rendering react2ap_bridge react2ap_engine react2ap_clap_headers react2ap_doctest
   react2ap_vst3_hosting ${CMAKE_DL_LIBS})

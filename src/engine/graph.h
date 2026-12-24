@@ -103,6 +103,7 @@ struct Edge {
 };
 
 enum class ResourceKind { impulse, sample, wavetable };
+inline constexpr const char* resourceKindNames[] = {"impulse", "sample", "wavetable"};
 
 struct Resource {
     std::string id;

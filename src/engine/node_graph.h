@@ -17,14 +17,14 @@
 #include "engine/graph.h"
 #include "engine/parameters.h"
 #include "engine/signal_path.h"
-#include "resources/impulse.h"
+#include "resources/resource_slot.h"
 
 namespace react2ap {
 
 // What every scope of an engine shares. Changes only between chunks.
 struct Timeline {
     ParameterStore& store;
-    std::span<const ImpulseSlot> impulses;  // One for each resource of the graph, in the same order.
+    std::span<const ResourceSlot> resources;  // One for each resource of the graph, in the same order.
     double sampleRate = 48000;  // The host's. Oversampled scopes run faster.
     double tempo = 120;
     bool offline = false;

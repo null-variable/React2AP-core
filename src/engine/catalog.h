@@ -38,6 +38,7 @@ struct SettingSpec {
     std::optional<ConstValue> defaultValue;
     Scale scale;
     std::vector<std::string> options;
+    ResourceKind resourceKind = ResourceKind::impulse;  // Resource settings only.
     uint8_t accepts = acceptsConst;
     bool changesLatency = false;
     bool acceptsChoiceIndex = false;  // An int that also takes a choice parameter's option index.

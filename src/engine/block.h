@@ -15,7 +15,7 @@
 
 namespace react2ap {
 
-class ImpulseSlot;
+struct ResourceSlot;
 class StreamSource;
 
 // Values only change on a grid of 16 samples counted from activation, never from the start of a
@@ -34,7 +34,7 @@ struct Setting {
     bool moving = false;
     double maximum = 0;  // The largest value it can take, for sizing buffers.
     std::vector<double> table;  // Only for table settings, which are constant.
-    const ImpulseSlot* impulse = nullptr;  // Only for resource settings. Outlives the block.
+    const ResourceSlot* resource = nullptr;  // Only for resource settings. Outlives the block.
     double quarterNotes = 0;  // Above 0 while the value follows the tempo and nothing modulates it.
 
     double value() const { return points[0]; }

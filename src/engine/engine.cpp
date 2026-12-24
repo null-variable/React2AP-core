@@ -16,7 +16,7 @@ namespace react2ap {
 
 struct Engine::Impl {
     explicit Impl(Graph g)
-        : graph(std::move(g)), store(graph.parameters), impulses(graph.resources.size()), nodes(graph, timeline) {
+        : graph(std::move(g)), store(graph.parameters), resources(graph.resources.size()), nodes(graph, timeline) {
         for (size_t i = 0; i < graph.parameters.size(); ++i)
             if (graph.parameters[i].isBypass) hostBypassParameter = i;
         for (size_t i = 0; i < nodes.all().size(); ++i)
@@ -57,8 +57,8 @@ struct Engine::Impl {
 
     const Graph graph;
     ParameterStore store;
-    std::vector<ImpulseSlot> impulses;  // One for each resource. Those of other kinds stay empty.
-    Timeline timeline{store, impulses};
+    std::vector<ResourceSlot> resources;  // One for each resource of the graph, in the same order.
+    Timeline timeline{store, resources};
     NodeGraph nodes;
     std::optional<size_t> hostBypassParameter;
     std::optional<size_t> mainInput;  // Index in nodes.
@@ -70,6 +70,13 @@ struct Engine::Impl {
     std::vector<ModOutlet> modOutlets;  // Message thread.
 
     bool canBypass() const { return hostBypassParameter && mainInput; }
+
+    // Null when the graph has no such resource of that kind.
+    ResourceSlot* findSlot(std::string_view id, ResourceKind kind) {
+        const auto* found = graph.findResource(id);
+        if (!found || found->kind != kind) return nullptr;
+        return &resources[static_cast<size_t>(found - graph.resources.data())];
+    }
 
     void activate(double rate, int frames) {
         maxFrames = frames;
@@ -281,10 +288,15 @@ const Graph& Engine::graph() const { return impl->graph; }
 ParameterStore& Engine::parameters() { return impl->store; }
 
 bool Engine::setImpulse(std::string_view resource, std::shared_ptr<const Impulse> impulse) {
-    const auto* found = impl->graph.findResource(resource);
-    if (!found || found->kind != ResourceKind::impulse) return false;
-    impl->impulses[static_cast<size_t>(found - impl->graph.resources.data())].set(std::move(impulse));
-    return true;
+    auto* slot = impl->findSlot(resource, ResourceKind::impulse);
+    if (slot) slot->impulse.set(std::move(impulse));
+    return slot != nullptr;
+}
+
+bool Engine::setWavetable(std::string_view resource, std::shared_ptr<const Wavetable> wavetable) {
+    auto* slot = impl->findSlot(resource, ResourceKind::wavetable);
+    if (slot) slot->wavetable.set(std::move(wavetable));
+    return slot != nullptr;
 }
 
 void Engine::activate(double sampleRate, int maxFrames) { impl->activate(sampleRate, maxFrames); }

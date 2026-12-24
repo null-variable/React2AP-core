@@ -69,6 +69,12 @@ SettingSpec reference(std::string name, SettingKind kind) {
     return s;
 }
 
+SettingSpec resource(std::string name, ResourceKind kind) {
+    auto s = reference(std::move(name), SettingKind::resource);
+    s.resourceKind = kind;
+    return s;
+}
+
 SettingSpec changesLatency(SettingSpec s) {
     s.changesLatency = true;
     return s;
@@ -148,6 +154,16 @@ BlockSpec soundSource(std::string name, std::vector<SettingSpec> own) {
     auto b = block(std::move(name), std::move(settings), TailKind::infinite, ChannelRule::stereo);
     b.ports = {input("midiIn", PortKind::midi), output("out")};
     return b;
+}
+
+// A sound source that reads a table, in several copies at once.
+BlockSpec tableSource(std::string name, std::vector<SettingSpec> own) {
+    own.push_back(number("phase", "", 0, 360, 0, CP));
+    own.push_back(toggle("randomPhase", false));
+    own.push_back(integer("unison", "", 1, 8, 1, C));
+    own.push_back(number("detune", "cents", 0, 100, 20, CPM));
+    own.push_back(number("spread", "%", 0, 100, 50, CPM));
+    return soundSource(std::move(name), std::move(own));
 }
 
 BlockSpec fm() {
@@ -449,7 +465,7 @@ std::vector<BlockSpec> makeCatalog() {
                          logNumber("highCut", "Hz", 1000, 20000, 20000, CPM), toggle("freeze", false),
                          number("mix", "%", 0, 100, 30, CPM)},
               TailKind::settings, ChannelRule::stereo),
-        block("convolution", {reference("ir", SettingKind::resource),
+        block("convolution", {resource("ir", ResourceKind::impulse),
                               changesLatency(choice("latency", {"zero", "low", "efficient"}, "zero")),
                               number("predelay", "ms", 0, 500, 0, CPB), number("start", "%", 0, 90, 0, CP),
                               number("length", "%", 1, 100, 100, CP), number("stretch", "%", 50, 200, 100, CP),
@@ -488,10 +504,9 @@ std::vector<BlockSpec> makeCatalog() {
                        "velocity", C)}),
 
         // I. Sound sources
-        soundSource("oscillator", {choice("shape", {"sine", "triangle", "saw", "square"}, "saw"),
-                                   number("pulseWidth", "%", 1, 99, 50, CPM), number("phase", "", 0, 360, 0, CP),
-                                   toggle("randomPhase", false), integer("unison", "", 1, 8, 1, C),
-                                   number("detune", "cents", 0, 100, 20, CPM), number("spread", "%", 0, 100, 50, CPM)}),
+        tableSource("oscillator", {choice("shape", {"sine", "triangle", "saw", "square"}, "saw"),
+                                   number("pulseWidth", "%", 1, 99, 50, CPM)}),
+        tableSource("wavetable", {resource("table", ResourceKind::wavetable), number("position", "%", 0, 100, 0, CPM)}),
         fm(),
         noise(),
 

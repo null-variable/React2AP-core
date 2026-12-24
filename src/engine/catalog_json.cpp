@@ -65,6 +65,8 @@ std::string settingText(const SettingSpec& s) {
         out += ", \"minLength\": " + std::to_string(minTableLength) +
                ", \"maxLength\": " + std::to_string(maxTableLength);
     if (s.kind == SettingKind::choice) out += ", \"options\": [" + joined(s.options, quoted) + "]";
+    if (s.kind == SettingKind::resource)
+        out += ", \"resourceKind\": " + quoted(resourceKindNames[static_cast<size_t>(s.resourceKind)]);
     if (!s.isRequired())
         out += ", \"default\": " + (s.defaultValue ? constText(*s.defaultValue) : std::string("null"));
     if (s.kind == SettingKind::float_)

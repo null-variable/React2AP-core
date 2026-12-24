@@ -3,11 +3,13 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "dsp/noise_filter.h"
 #include "rendering.h"
+#include "resources/wavetable.h"
 
 using namespace react2ap;
 using namespace react2ap::test;
@@ -40,10 +42,8 @@ Document withEnvelope(const std::string& voicesSettings, const std::string& enve
                       node("e", "envelope", envelope), {"e"});
 }
 
-// The events are in time order.
-Stereo play(const Document& d, const std::vector<MidiEvent>& events, int length = 14400, int bufferSize = 512) {
-    const auto engine = makeEngine(d);
-    engine->activate(48000, bufferSize);
+// The events are in time order. The engine is active.
+Stereo play(Engine& engine, const std::vector<MidiEvent>& events, int length, int bufferSize) {
     auto audio = constant(length, 0, 0);
     allocations = 0;
     for (int start = 0; start < length; start += bufferSize) {
@@ -56,11 +56,17 @@ Stereo play(const Document& d, const std::vector<MidiEvent>& events, int length 
         }
         const HostOutput output{{audio[0].data() + start, audio[1].data() + start}};
         countAllocations = true;
-        engine->process({{}, {&output, 1}, {}, frames, 120, true, std::nullopt, now});
+        engine.process({{}, {&output, 1}, {}, frames, 120, true, std::nullopt, now});
         countAllocations = false;
     }
     CHECK(allocations == 0);
     return audio;
+}
+
+Stereo play(const Document& d, const std::vector<MidiEvent>& events, int length = 14400, int bufferSize = 512) {
+    const auto engine = makeEngine(d);
+    engine->activate(48000, bufferSize);
+    return play(*engine, events, length, bufferSize);
 }
 
 MidiEvent press(int time, int key, int velocity = 127, int channel = 0) { return midiAt(time, 0x90 | channel, key, velocity); }
@@ -328,6 +334,105 @@ TEST_CASE("fm does not depend on the buffer size, also while it changes") {
     }
 }
 
+namespace {
+
+using Table = std::shared_ptr<const Wavetable>;
+
+const std::string wavesResource = R"({"id":"waves","kind":"wavetable","default":null,"userSelectable":true})";
+
+Document tableInstrument(const std::string& settings, const std::string& sources = "") {
+    auto d = instrument("", R"("table":{"resource":"waves"},"level":{"const":0},)" + settings, sources);
+    d.subgraphs = replaceAll(d.subgraphs, R"("type":"oscillator")", R"("type":"wavetable")");
+    d.resources = wavesResource;
+    return d;
+}
+
+// Frame n holds only harmonic n + 1, at full level.
+Table harmonicFrames(int frames) {
+    std::vector<float> samples;
+    for (int n = 1; n <= frames; ++n)
+        for (int i = 0; i < 2048; ++i) samples.push_back(static_cast<float>(std::sin(2 * std::numbers::pi * n * i / 2048)));
+    return std::make_shared<Wavetable>(samples, 2048);
+}
+
+Stereo playTable(const Document& d, const Table& table, const std::vector<MidiEvent>& events, int bufferSize = 512) {
+    const auto engine = makeEngine(d);
+    REQUIRE(engine->setWavetable("waves", table));
+    engine->activate(48000, bufferSize);
+    return play(*engine, events, 14400, bufferSize);
+}
+
+}  // namespace
+
+TEST_CASE("the wavetable position blends neighbouring frames") {
+    const auto table = harmonicFrames(3);
+    const auto check = [&](const std::string& position, double first, double second, double third) {
+        CAPTURE(position);
+        const auto out = playTable(tableInstrument(R"("position":{"const":)" + position + "}"), table, {press(0, 69)});
+        CHECK(std::fabs(amplitudeAt(out[0], hertz(440)) - first) < 0.01);
+        CHECK(std::fabs(amplitudeAt(out[0], hertz(880)) - second) < 0.01);
+        CHECK(std::fabs(amplitudeAt(out[0], hertz(1320)) - third) < 0.01);
+    };
+    check("0", 1, 0, 0);
+    check("12.5", 0.75, 0.25, 0);
+    check("50", 0, 1, 0);
+    check("75", 0, 0.5, 0.5);
+    check("100", 0, 0, 1);
+}
+
+TEST_CASE("a wavetable does not alias") {
+    std::vector<float> saw(2048);
+    for (size_t i = 0; i < saw.size(); ++i) saw[i] = static_cast<float>(i) / 1024 - 1;
+    const auto out = playTable(tableInstrument(R"("position":{"const":0})"), std::make_shared<Wavetable>(saw, 2048), {press(0, 117)});
+    const double fundamental = amplitudeAt(out[0], hertz(7040));
+    CHECK(fundamental > 0.6);
+    // Where harmonics 4 to 6 of 7040 Hz would fold to.
+    for (const double folded : {19840.0, 12800.0, 5760.0}) CHECK(amplitudeAt(out[0], hertz(folded)) < fundamental * 1e-4);
+}
+
+TEST_CASE("a wavetable is silent while its resource is empty and fades to a new table") {
+    const auto engine = makeEngine(tableInstrument(R"("position":{"const":0})"));
+    engine->activate(48000, 512);
+    CHECK(loudest(play(*engine, {press(0, 69)}, 4800, 512), 0, 4800) == 0);
+
+    engine->setWavetable("waves", harmonicFrames(1));
+    const auto in = play(*engine, {}, 9600, 512);
+    CHECK(std::fabs(amplitudeAt(in[0], hertz(440)) - 1) < 0.01);
+    // A sine at 440 Hz moves by up to 0.058 per sample.
+    CHECK(largestStep(in[0]) < 0.065f);
+
+    engine->setWavetable("waves", nullptr);
+    const auto out = play(*engine, {}, 9600, 512);
+    CHECK(loudest(out, 0, 240) > 0.4f);
+    CHECK(largestStep(out[0]) < 0.065f);
+    CHECK(loudest(out, 4800, 9600) == 0);
+}
+
+TEST_CASE("a wavetable does not depend on the buffer size") {
+    const auto d = tableInstrument(R"("position":{"mod":"l","amount":0.5,"base":{"const":50}},"unison":{"const":3},)"
+                                   R"("randomPhase":{"const":true},"fine":{"mod":"l","amount":0.2,"base":{"const":0}})",
+                                   node("l", "lfo", R"("rate":{"const":7})"));
+    const auto table = harmonicFrames(5);
+    const std::vector<MidiEvent> events{press(5, 57), midiAt(700, 0xE0, 10, 100), press(1999, 81), lift(3100, 57)};
+    const auto whole = playTable(d, table, events);
+    CHECK(loudest(whole, 0, 14400) > 0.1f);
+    for (const int size : {1, 37, 1000}) {
+        CAPTURE(size);
+        CHECK(largestDifference(playTable(d, table, events, size), whole) < 1e-5f);
+    }
+}
+
+TEST_CASE("a resource setting takes only its own kind") {
+    auto d = tableInstrument(R"("position":{"const":0})");
+    CHECK(codes(d) == "");
+    d.resources = replaceAll(d.resources, R"("kind":"wavetable")", R"("kind":"impulse")");
+    CHECK(codes(d) == "E_UNIT");
+
+    auto room = chain("convolution", R"("ir":{"resource":"waves"})");
+    room.resources = wavesResource;
+    CHECK(codes(room) == "E_UNIT");
+}
+
 TEST_CASE("noise colors have the right slope and level at every sample rate") {
     for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0})
         for (const bool isBrown : {false, true}) {
@@ -419,9 +524,10 @@ TEST_CASE("nodes that need voices are refused elsewhere") {
     Document outside;
     outside.isInstrument = true;
     outside.edges = edge("input_keys:midiOut", "o:midiIn") + "," + edge("o:out", "output_main:in");
-    for (const std::string type : {"oscillator", "fm"}) {
+    outside.resources = wavesResource;
+    for (const std::string type : {"oscillator", "wavetable", "fm"}) {
         CAPTURE(type);
-        outside.nodes = node("o", type);
+        outside.nodes = node("o", type, type == "wavetable" ? R"("table":{"resource":"waves"})" : "");
         CHECK(codes(outside) == "E_VOICES");
     }
 

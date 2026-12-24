@@ -59,6 +59,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"voice", makeVoice},
         {"voices", makeVoices},
         {"waveshaper", makeWaveshaper},
+        {"wavetable", makeWavetable},
     };
     for (const auto& [name, make] : makers)
         if (name == type) return make(settings);

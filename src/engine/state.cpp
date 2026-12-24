@@ -37,10 +37,8 @@ uint64_t getNumber(std::span<const std::byte> bytes, size_t position, size_t siz
 
 // ---- Writing
 
-constexpr const char* kindNames[] = {"impulse", "sample", "wavetable"};
-
 std::string resourceText(const Resource& resource, const ResourceState& state) {
-    auto text = R"({"kind":")" + std::string(kindNames[static_cast<size_t>(resource.kind)]) + R"(","source":)";
+    auto text = R"({"kind":")" + std::string(resourceKindNames[static_cast<size_t>(resource.kind)]) + R"(","source":)";
     switch (state.source) {
         case ResourceSource::default_: return text + R"("default"})";
         case ResourceSource::none: return text + R"("none"})";
@@ -153,7 +151,7 @@ using Files = std::map<Sha256, std::shared_ptr<const ResourceFile>>;
 ResourceState readResource(const Resource& resource, const ValueView& v, const Files& files) {
     const auto source = textOf(v, "source");
     ResourceState state;
-    if (textOf(v, "kind") != kindNames[static_cast<size_t>(resource.kind)]) return state;
+    if (textOf(v, "kind") != resourceKindNames[static_cast<size_t>(resource.kind)]) return state;
     if (source == "none") state.source = ResourceSource::none;
     if (source != "embedded" && source != "path") return state;
 

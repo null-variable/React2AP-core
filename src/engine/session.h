@@ -74,8 +74,9 @@ private:
         bool chosen = false;  // By the user, so the state changes too.
         std::filesystem::path path;  // Read when there is no file yet.
         std::shared_ptr<const ResourceFile> file;
-        // Results.
+        // Results. Only the one of the resource's kind is set, and none when loading failed.
         std::shared_ptr<const Impulse> impulse;
+        std::shared_ptr<const Wavetable> wavetable;
         bool missing = false;
         std::string message;
     };
@@ -93,6 +94,7 @@ private:
     std::optional<std::vector<std::byte>> write(const PluginState& saved);
     void use(PluginState next);
     void useResource(size_t index);
+    void play(size_t index, const Job& loaded);
     void request(size_t index, Job next);
     void startNext();
     void finish();

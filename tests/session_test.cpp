@@ -1,5 +1,6 @@
 #include "engine/session.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -109,6 +110,56 @@ TEST_CASE("a chosen file sounds and is saved with the project") {
     CHECK(session.resetResource("room"));
     CHECK(session.status(0) == ResourceStatus::empty);
     CHECK(level(*engine) == 0);
+}
+
+TEST_CASE("a wavetable file is loaded, saved and restored") {
+    Document d;
+    d.isInstrument = true;
+    d.nodes = node("v", "voices", R"("subgraph":{"const":"body"})");
+    d.edges = edge("input_keys:midiOut", "v:midiIn") + "," + edge("v:out", "output_main:in");
+    d.subgraphs = subgraph("body", node("o", "wavetable", R"("table":{"resource":"waves"},"level":{"const":0})"),
+                           edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in"));
+    d.resources = R"({"id":"waves","kind":"wavetable","default":null,"userSelectable":true})";
+    const auto loudness = [](Engine& engine) {
+        engine.activate(48000, 4800);
+        auto audio = constant(4800, 0, 0);
+        const HostOutput output{{audio[0].data(), audio[1].data()}};
+        const std::vector<MidiEvent> keys{midiAt(0, 0x90, 45, 127)};
+        engine.process({{}, {&output, 1}, {}, 4800, 120, true, std::nullopt, keys});
+        engine.deactivate();
+        return *std::max_element(audio[0].begin(), audio[0].end());
+    };
+
+    const Folder folder;
+    const auto file = folder.wav("waves.wav", 16384, 2 * 2047);  // One frame of 2048 samples.
+    std::vector<std::byte> saved;
+    {
+        const auto engine = makeEngine(d);
+        Session session(*engine, folder.path);
+        CHECK(loudness(*engine) == 0);
+        CHECK(session.chooseFile("waves", file));
+        session.finishLoading();
+        CHECK(session.status(0) == ResourceStatus::ready);
+        CHECK(loudness(*engine) > 0.01f);
+        saved = session.save().value();
+
+        session.chooseFile("waves", folder.wav("short.wav", 16384));
+        session.finishLoading();
+        CHECK(session.status(0) == ResourceStatus::failed);
+        CHECK(session.problem(0) == "The file is shorter than one frame of 2048 samples");
+        CHECK(loudness(*engine) == 0);
+    }
+    fs::remove(file);
+
+    const auto engine = makeEngine(d);
+    Session session(*engine, folder.path);
+    std::string message;
+    CHECK(session.restore(saved, message));
+    session.finishLoading();
+    CHECK(session.status(0) == ResourceStatus::ready);
+    CHECK(loudness(*engine) > 0.01f);
+    CHECK(session.resetResource("waves"));
+    CHECK(loudness(*engine) == 0);
 }
 
 TEST_CASE("the last chosen file wins") {
