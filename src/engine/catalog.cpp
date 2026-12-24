@@ -174,6 +174,35 @@ BlockSpec fm() {
     return soundSource("fm", std::move(own));
 }
 
+BlockSpec sampler() {
+    constexpr int maxZones = 64;
+    std::vector<SettingSpec> own{integer("zones", "", 1, maxZones, 1, C)};
+    for (int n = 1; n <= maxZones; ++n) {
+        const auto zone = "zone" + std::to_string(n);
+        auto sample = resource(zone + "Sample", ResourceKind::sample);
+        sample.canBeEmpty = true;
+        for (auto& s : std::array{
+                 sample,
+                 integer(zone + "Root", "", 0, 127, 60, C),
+                 integer(zone + "KeyLow", "", 0, 127, 0, C),
+                 integer(zone + "KeyHigh", "", 0, 127, 127, C),
+                 integer(zone + "VelocityLow", "", 1, 127, 1, C),
+                 integer(zone + "VelocityHigh", "", 1, 127, 127, C),
+                 number(zone + "Gain", "dB", -60, 24, 0, CP),
+             })
+            own.push_back(existsFrom(n, s));
+    }
+    own.push_back(choice("playback", {"normal", "loop", "oneShot"}, "normal"));
+    own.push_back(number("start", "%", 0, 100, 0, CP));
+    own.push_back(number("loopStart", "%", 0, 100, 0, CP));
+    own.push_back(number("loopEnd", "%", 0, 100, 100, CP));
+    own.push_back(number("loopCrossfade", "ms", 0, 500, 10, CP));
+    own.push_back(toggle("reverse", false));
+    auto b = soundSource("sampler", std::move(own));
+    b.countSetting = "zones";
+    return b;
+}
+
 // The only sound source that needs no note.
 BlockSpec noise() {
     auto b = block("noise", {choice("color", {"white", "pink", "brown"}, "white"), number("level", "dB", -120, 12, -12, CPM),
@@ -509,6 +538,7 @@ std::vector<BlockSpec> makeCatalog() {
         tableSource("wavetable", {resource("table", ResourceKind::wavetable), number("position", "%", 0, 100, 0, CPM)}),
         fm(),
         noise(),
+        sampler(),
 
         // K. Analysis
         block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),

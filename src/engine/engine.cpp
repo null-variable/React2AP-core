@@ -293,6 +293,12 @@ bool Engine::setImpulse(std::string_view resource, std::shared_ptr<const Impulse
     return slot != nullptr;
 }
 
+bool Engine::setSample(std::string_view resource, std::shared_ptr<const Sample> sample) {
+    auto* slot = impl->findSlot(resource, ResourceKind::sample);
+    if (slot) slot->sample.set(std::move(sample));
+    return slot != nullptr;
+}
+
 bool Engine::setWavetable(std::string_view resource, std::shared_ptr<const Wavetable> wavetable) {
     auto* slot = impl->findSlot(resource, ResourceKind::wavetable);
     if (slot) slot->wavetable.set(std::move(wavetable));

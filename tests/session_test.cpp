@@ -162,6 +162,51 @@ TEST_CASE("a wavetable file is loaded, saved and restored") {
     CHECK(loudness(*engine) == 0);
 }
 
+TEST_CASE("a sample file is loaded, saved and restored") {
+    Document d;
+    d.isInstrument = true;
+    d.nodes = node("v", "voices", R"("subgraph":{"const":"body"})");
+    d.edges = edge("input_keys:midiOut", "v:midiIn") + "," + edge("v:out", "output_main:in");
+    d.subgraphs = subgraph("body", node("o", "sampler", R"("zone1Sample":{"resource":"kick"},"level":{"const":0})"),
+                           edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in"));
+    d.resources = R"({"id":"kick","kind":"sample","default":null,"userSelectable":true})";
+    // The file starts with its only sample that is not 0.
+    const auto firstSample = [](Engine& engine) {
+        engine.activate(48000, 512);
+        auto audio = constant(512, 0, 0);
+        const HostOutput output{{audio[0].data(), audio[1].data()}};
+        const std::vector<MidiEvent> keys{midiAt(0, 0x90, 60, 127)};
+        engine.process({{}, {&output, 1}, {}, 512, 120, true, std::nullopt, keys});
+        engine.deactivate();
+        return audio[0][0];
+    };
+
+    const Folder folder;
+    const auto file = folder.wav("kick.wav", 16384, 2000);
+    std::vector<std::byte> saved;
+    {
+        const auto engine = makeEngine(d);
+        Session session(*engine, folder.path);
+        CHECK(firstSample(*engine) == 0);
+        CHECK(session.chooseFile("kick", file));
+        session.finishLoading();
+        CHECK(session.status(0) == ResourceStatus::ready);
+        CHECK(firstSample(*engine) == doctest::Approx(0.5));
+        saved = session.save().value();
+    }
+    fs::remove(file);
+
+    const auto engine = makeEngine(d);
+    Session session(*engine, folder.path);
+    std::string message;
+    CHECK(session.restore(saved, message));
+    session.finishLoading();
+    CHECK(session.status(0) == ResourceStatus::ready);
+    CHECK(firstSample(*engine) == doctest::Approx(0.5));
+    CHECK(session.resetResource("kick"));
+    CHECK(firstSample(*engine) == 0);
+}
+
 TEST_CASE("the last chosen file wins") {
     const Folder folder;
     const auto first = folder.wav("a.wav", 16384), second = folder.wav("b.wav", 8192);

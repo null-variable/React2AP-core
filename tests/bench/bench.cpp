@@ -13,6 +13,7 @@
 #include "engine/engine.h"
 #include "graph_json.h"
 #include "resources/impulse.h"
+#include "resources/sample.h"
 #include "resources/wavetable.h"
 
 using namespace react2ap;
@@ -75,6 +76,7 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     }
     d.subgraphs = entry.subgraphs;
     d.resources = R"({"id":"room","kind":"impulse","default":null,"userSelectable":true},)"
+                  R"({"id":"sound","kind":"sample","default":null,"userSelectable":true},)"
                   R"({"id":"waves","kind":"wavetable","default":null,"userSelectable":true})";
     if (!entry.stream.empty())
         d.streams = R"({"id":"s","node":"n","kind":")" + entry.stream + (entry.stream == "spectrum" ? R"(","size":2048})" : "\"}");
@@ -87,6 +89,7 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     impulse->channels.assign(2, noise(3 * sampleRate));
     impulse->sampleRate = sampleRate;
     engine->setImpulse("room", impulse);
+    engine->setSample("sound", std::make_shared<Sample>(impulse->channels, sampleRate));
     engine->setWavetable("waves", std::make_shared<Wavetable>(noise(size_t{2048} * maxWavetableFrames), 2048));
     engine->setSubscribed("s", !entry.stream.empty());
     engine->activate(sampleRate, bufferSize);
@@ -167,6 +170,12 @@ int main() {
         {"fm, 16 voices", "voices", R"("subgraph":{"const":"body"})", 3.2,
          subgraph("body",
                   node("o", "fm", R"("level2":{"const":30},"level3":{"const":30},"level4":{"const":30},"feedback":{"const":50})"),
+                  edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
+         "", "", false, 16},
+        // Stereo and higher than the root, so that two copies are read.
+        {"sampler, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
+         subgraph("body",
+                  node("o", "sampler", R"("zone1Sample":{"resource":"sound"},"zone1Root":{"const":35},"playback":{"const":"loop"})"),
                   edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
          "", "", false, 16},
         // The input goes nowhere.

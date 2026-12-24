@@ -43,8 +43,9 @@ struct SettingSpec {
     bool changesLatency = false;
     bool acceptsChoiceIndex = false;  // An int that also takes a choice parameter's option index.
     int minCount = 0;                 // Exists only when BlockSpec::countSetting is at least this.
+    bool canBeEmpty = false;          // A resource setting that may be left out.
 
-    bool isRequired() const { return kind == SettingKind::string || kind == SettingKind::resource; }
+    bool isRequired() const { return !canBeEmpty && (kind == SettingKind::string || kind == SettingKind::resource); }
 };
 
 struct PortSpec {

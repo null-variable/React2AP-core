@@ -48,6 +48,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"reverb", makeReverb},
         {"ringMod", makeRingMod},
         {"rotary", makeRotary},
+        {"sampler", makeSampler},
         {"saturator", makeSaturator},
         {"scope", makeScope},
         {"select", makeSelect},

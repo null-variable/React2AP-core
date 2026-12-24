@@ -75,6 +75,7 @@ add_library(react2ap_engine STATIC
   src/blocks/reverb/reverb.cpp
   src/blocks/ringMod/ringMod.cpp
   src/blocks/rotary/rotary.cpp
+  src/blocks/sampler/sampler.cpp
   src/blocks/saturator/saturator.cpp
   src/blocks/scope/scope.cpp
   src/blocks/select/select.cpp
@@ -105,6 +106,7 @@ add_library(react2ap_engine STATIC
   src/platform/background.cpp
   src/platform/realtime_pool.cpp
   src/resources/impulse.cpp
+  src/resources/sample.cpp
   src/resources/wavetable.cpp
 )
 target_include_directories(react2ap_engine PUBLIC src)

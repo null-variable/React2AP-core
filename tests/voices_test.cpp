@@ -9,6 +9,7 @@
 
 #include "dsp/noise_filter.h"
 #include "rendering.h"
+#include "resources/sample.h"
 #include "resources/wavetable.h"
 
 using namespace react2ap;
@@ -433,6 +434,166 @@ TEST_CASE("a resource setting takes only its own kind") {
     CHECK(codes(room) == "E_UNIT");
 }
 
+namespace {
+
+Document samplerInstrument(const std::string& settings, const std::string& voicesSettings = "", const std::string& sources = "",
+                           const std::vector<std::string>& listeners = {}) {
+    auto d = instrument(voicesSettings, R"("zone1Sample":{"resource":"sound"})" + (settings.empty() ? "" : "," + settings),
+                        sources, listeners);
+    if (settings.find("\"level\"") == std::string::npos)
+        d.subgraphs = replaceAll(d.subgraphs, R"("zone1Sample")", R"("level":{"const":0},"zone1Sample")");
+    d.subgraphs = replaceAll(d.subgraphs, R"("type":"oscillator")", R"("type":"sampler")");
+    d.resources = R"({"id":"sound","kind":"sample","default":null,"userSelectable":true})";
+    return d;
+}
+
+std::shared_ptr<const Sample> sampleOf(const std::vector<float>& samples, double rate = 48000) {
+    return std::make_shared<Sample>(std::vector<std::vector<float>>{samples}, rate);
+}
+
+std::shared_ptr<const Sample> sineSample(double frequency, size_t length, double rate = 48000) {
+    std::vector<float> samples(length);
+    for (size_t i = 0; i < length; ++i)
+        samples[i] = static_cast<float>(std::sin(2 * std::numbers::pi * frequency / rate * static_cast<double>(i)));
+    return sampleOf(samples, rate);
+}
+
+Stereo playSample(const Document& d, const std::shared_ptr<const Sample>& sample, const std::vector<MidiEvent>& events,
+                  int bufferSize = 512) {
+    const auto engine = makeEngine(d);
+    REQUIRE(engine->setSample("sound", sample));
+    engine->activate(48000, bufferSize);
+    return play(*engine, events, 14400, bufferSize);
+}
+
+}  // namespace
+
+TEST_CASE("a sampler follows the key, whatever the rate of the file is") {
+    const auto d = samplerInstrument(R"("zone1Root":{"const":69})");
+    for (const double rate : {24000.0, 48000.0, 96000.0}) {
+        CAPTURE(rate);
+        const auto sample = sineSample(440, static_cast<size_t>(rate), rate);
+        checkNotes(playSample(d, sample, {press(0, 57)}), 1, 0, 0);
+        checkNotes(playSample(d, sample, {press(0, 69)}), 0, 1, 0);
+        checkNotes(playSample(d, sample, {press(0, 81)}), 0, 0, 1);
+    }
+    const auto fixed = samplerInstrument(R"("zone1Root":{"const":69},"keyTrack":{"const":false})");
+    checkNotes(playSample(fixed, sineSample(440, 48000), {press(0, 81)}), 0, 1, 0);
+}
+
+TEST_CASE("a sampler played higher leaves out what would fold") {
+    // Two octaves up, 9000 Hz becomes 36000 Hz and would fold to 12000 Hz.
+    const auto out = playSample(samplerInstrument(""), sineSample(9000, 96000), {press(0, 84)});
+    CHECK(amplitudeAt(out[0], hertz(12000)) < 1e-3);
+}
+
+TEST_CASE("a sampler starts at the sample of its note and ends with the file") {
+    std::vector<float> ramp(4800);
+    for (size_t i = 0; i < ramp.size(); ++i) ramp[i] = 0.1f + static_cast<float>(i) / 9600;
+    const auto forward = playSample(samplerInstrument(""), sampleOf(ramp), {press(101, 60)});
+    CHECK(loudest(forward, 0, 101) == 0);
+    for (const size_t i : {0, 1000, 4799}) CHECK(std::fabs(forward[0][101 + i] - ramp[i]) < 1e-4f);
+    CHECK(loudest(forward, 101 + 4800 + 8, 14400) == 0);
+
+    const auto late = playSample(samplerInstrument(R"("start":{"const":50})"), sampleOf(ramp), {press(101, 60)});
+    CHECK(std::fabs(late[0][101] - ramp[2400]) < 1e-4f);
+    CHECK(loudest(late, 101 + 2400 + 8, 14400) == 0);
+
+    const auto backward = playSample(samplerInstrument(R"("reverse":{"const":true})"), sampleOf(ramp), {press(101, 60)});
+    for (const size_t i : {0, 1000, 4799}) CHECK(std::fabs(backward[0][101 + i] - ramp[4799 - i]) < 1e-4f);
+}
+
+TEST_CASE("sampler zones are chosen by key and velocity and sound together") {
+    const auto d = samplerInstrument(
+        R"("zones":{"const":3},"keyTrack":{"const":false},"zone1KeyHigh":{"const":60},)"
+        R"("zone2Sample":{"resource":"sound"},"zone2KeyLow":{"const":60},"zone2VelocityLow":{"const":100},"zone2Gain":{"const":-20})");
+    CHECK(codes(d) == "");  // The third zone has no sample.
+    const auto levelOf = [&](int key, int velocity) {
+        return playSample(d, sampleOf(std::vector<float>(14400, 0.5f)), {press(0, key, velocity)})[0][7000];
+    };
+    CHECK(std::fabs(levelOf(59, 127) - 0.5f) < 1e-3f);
+    CHECK(std::fabs(levelOf(60, 99) - 0.5f) < 1e-3f);
+    CHECK(std::fabs(levelOf(60, 100) - 0.55f) < 1e-3f);
+    CHECK(std::fabs(levelOf(61, 100) - 0.05f) < 1e-3f);
+    CHECK(levelOf(61, 99) == 0);
+}
+
+TEST_CASE("only a one-shot plays on after the release") {
+    const auto sample = sampleOf(std::vector<float>(9600, 0.5f));
+    const std::vector<MidiEvent> events{press(0, 60), lift(1000, 60)};
+    for (const std::string mode : {"normal", "loop"}) {
+        CAPTURE(mode);
+        const auto out = playSample(samplerInstrument(R"("playback":{"const":")" + mode + "\"}"), sample, events);
+        CHECK(loudest(out, 0, 1000) > 0.49f);
+        CHECK(loudest(out, 1240, 14400) == 0);
+    }
+    const auto d = samplerInstrument(R"("playback":{"const":"oneShot"})");
+    const auto whole = playSample(d, sample, events);
+    CHECK(std::fabs(whole[0][9500] - 0.5f) < 1e-3f);
+    CHECK(loudest(whole, 9608, 14400) == 0);
+    for (const int size : {1, 37, 1000}) {
+        CAPTURE(size);
+        CHECK(largestDifference(playSample(d, sample, events, size), whole) < 1e-5f);
+    }
+    // A release at the very sample of the start does not end it either.
+    CHECK(std::fabs(playSample(d, sample, {press(0, 60), lift(0, 60)})[0][9500] - 0.5f) < 1e-3f);
+}
+
+TEST_CASE("a sampler loop goes on without a jump") {
+    // Periods of 100 samples, so both ends of the loop have the same phase.
+    const auto sample = sineSample(480, 4800);
+    for (const std::string reverse : {"false", "true"}) {
+        CAPTURE(reverse);
+        const auto out = playSample(samplerInstrument(R"("playback":{"const":"loop"},"loopStart":{"const":25},"loopEnd":{"const":75},"reverse":{"const":)" +
+                                                      reverse + "}"),
+                                    sample, {press(0, 60)});
+        CHECK(std::fabs(amplitudeAt(out[0], hertz(480)) - 1) < 0.01);
+        CHECK(largestStep(out[0]) < 0.066f);
+    }
+    // Nothing lies before a loop over the whole file, so there is nothing to fade to.
+    for (const std::string reverse : {"false", "true"}) {
+        CAPTURE(reverse);
+        const auto whole = playSample(samplerInstrument(R"("playback":{"const":"loop"},"reverse":{"const":)" + reverse + "}"),
+                                      sampleOf(std::vector<float>(4800, 0.5f)), {press(0, 60)});
+        CHECK(std::fabs(whole[0][4700] - 0.5f) < 1e-3f);
+        CHECK(std::fabs(whole[0][9500] - 0.5f) < 1e-3f);
+    }
+    // An empty loop is made 10 ms long.
+    const auto shortest = playSample(samplerInstrument(R"("playback":{"const":"loop"},"loopStart":{"const":50},"loopEnd":{"const":0})"),
+                                     sampleOf(std::vector<float>(4800, 0.5f)), {press(0, 60)});
+    CHECK(std::fabs(shortest[0][14000] - 0.5f) < 1e-3f);
+}
+
+TEST_CASE("a sampler is silent while its resource is empty and fades when that changes") {
+    const auto engine = makeEngine(samplerInstrument(""));
+    engine->activate(48000, 512);
+    CHECK(loudest(play(*engine, {press(0, 60)}, 4800, 512), 0, 4800) == 0);
+    engine->setSample("sound", sampleOf(std::vector<float>(48000, 0.5f)));
+    CHECK(loudest(play(*engine, {press(0, 60)}, 4800, 512), 4000, 4800) > 0.49f);
+    engine->setSample("sound", nullptr);
+    const auto out = play(*engine, {}, 4800, 512);
+    CHECK(largestStep(out[0]) < 0.01f);
+    CHECK(loudest(out, 300, 4800) == 0);
+}
+
+TEST_CASE("a sampler does not depend on the buffer size") {
+    const auto sample = sineSample(480, 4800);
+    const std::vector<MidiEvent> events{press(5, 57), midiAt(700, 0xE0, 10, 100), press(1999, 81), press(3007, 64), lift(3100, 57)};
+    for (const std::string mode : {"poly", "mono"}) {
+        CAPTURE(mode);
+        const auto d = samplerInstrument(
+            R"("playback":{"const":"loop"},"loopStart":{"const":20},"loopEnd":{"const":61},"loopCrossfade":{"const":20},)"
+            R"("fine":{"mod":"l","amount":0.4,"base":{"const":0}},"level":{"mod":"l","amount":0.05,"base":{"const":-12}})",
+            R"("mode":{"const":")" + mode + "\"}", node("l", "lfo", R"("rate":{"const":7})"));
+        const auto whole = playSample(d, sample, events);
+        CHECK(loudest(whole, 0, 14400) > 0.1f);
+        for (const int size : {1, 37, 1000}) {
+            CAPTURE(size);
+            CHECK(largestDifference(playSample(d, sample, events, size), whole) < 1e-5f);
+        }
+    }
+}
+
 TEST_CASE("noise colors have the right slope and level at every sample rate") {
     for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0})
         for (const bool isBrown : {false, true}) {
@@ -525,7 +686,7 @@ TEST_CASE("nodes that need voices are refused elsewhere") {
     outside.isInstrument = true;
     outside.edges = edge("input_keys:midiOut", "o:midiIn") + "," + edge("o:out", "output_main:in");
     outside.resources = wavesResource;
-    for (const std::string type : {"oscillator", "wavetable", "fm"}) {
+    for (const std::string type : {"oscillator", "wavetable", "fm", "sampler"}) {
         CAPTURE(type);
         outside.nodes = node("o", type, type == "wavetable" ? R"("table":{"resource":"waves"})" : "");
         CHECK(codes(outside) == "E_VOICES");

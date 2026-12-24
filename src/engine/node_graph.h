@@ -170,6 +170,7 @@ public:
     void restart() override;
     void setVoice(const Voice* newVoice) override;
     bool hasEnvelope() const override;
+    bool playsOn() const override;
     AudioView process(const AudioView& input, int start, int frames) override;
 
     // ---- For the engine, which runs the top-level graph chunk by chunk

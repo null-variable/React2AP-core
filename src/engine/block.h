@@ -99,6 +99,8 @@ struct Voice {
     double timbre = 0;
     double random = 0;
     uint64_t order = 0;  // Counts the starts of all voices, so no two starts share one.
+    int key = 60;        // Of the last note-on, as in MIDI. A legato note keeps the one before.
+    uint64_t notes = 0;  // Counts the note-ons of this voice, also those that go on without a restart.
     std::vector<MidiEvent> midi;  // Their times count from the start of the engine's chunk.
     // In semitones, as MIDI counts them, at the grid points of the host's sample rate around the call.
     std::vector<double> pitch{60.0, 60.0};
@@ -131,6 +133,8 @@ public:
     virtual void setVoice(const Voice* voice) = 0;
     // Whether an envelope inside is in use, which then decides how a released note ends.
     virtual bool hasEnvelope() const = 0;
+    // Whether a block inside plays its sound to the end although the note was released.
+    virtual bool playsOn() const = 0;
     // `start` is ProcessArgs::start in samples of the subgraph. The result has as many channels as
     // prepared and lasts until the next call.
     virtual AudioView process(const AudioView& input, int start, int frames) = 0;
@@ -201,6 +205,9 @@ public:
 
     // Only for blocks without an audio input: whether they stay silent until the next MIDI event.
     virtual bool isResting() const { return false; }
+    // Only for sound sources: whether the sound goes on to its own end after the note was released. Also
+    // true for a note that process has not seen yet.
+    virtual bool playsOn() const { return false; }
 
     // Whether the block only listens. The engine then hands its input on without a copy, and process
     // writes no output.

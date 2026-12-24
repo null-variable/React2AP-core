@@ -389,6 +389,8 @@ private:
         moveTo(s, note);
         s.startedChannel = note.channel;
         s.startedKey = note.key;
+        s.shared.key = note.key;
+        ++s.shared.notes;
         s.shared.velocity = note.velocity / 127.0;
         s.shared.releaseVelocity = 0;
         s.shared.gate = 1;
@@ -424,7 +426,7 @@ private:
         s.shared.gate = 0;
         s.shared.releaseVelocity = velocity;
         passNote(s, 0x80, s.startedChannel, s.startedKey, static_cast<int>(std::lround(velocity * 127)), time);
-        if (!hasEnvelope) fadeOut(s, latency);
+        if (!hasEnvelope && !s.runner->playsOn()) fadeOut(s, latency);
     }
 
     static void fadeOut(Slot& s, int wait) {
@@ -468,6 +470,15 @@ private:
                 continue;
             }
             int count = to - done;
+            if (outlastsNote(s)) {
+                // Only at grid points, so that the result does not depend on the buffer size.
+                const int phase = static_cast<int>((clock + done) % controlInterval);
+                if (phase == 0 && !s.runner->playsOn()) {
+                    fadeOut(s, latency);
+                    continue;
+                }
+                count = std::min(count, controlInterval - phase);
+            }
             if (s.wait > 0) count = std::min(count, s.wait);
             else if (s.fadesOut) count = std::min(count, s.level);
             else if (s.level < fadeLength) count = std::min(count, fadeLength - s.level);
@@ -487,9 +498,12 @@ private:
         }
     }
 
+    // Without an envelope, only a sound that plays to its own end goes on after the release.
+    bool outlastsNote(const Slot& s) const { return !s.held && !s.fadesOut && !hasEnvelope; }
+
     // How many samples pass until the voice rests.
     int findRest(Slot& s, const AudioView& sound, int count) const {
-        if (s.held || s.fadesOut) return count;
+        if (s.held || s.fadesOut || outlastsNote(s)) return count;
         for (int i = 0; i < count; ++i) {
             if (s.quiet >= restLength) return i;
             const bool isQuiet = std::fabs(sound.channels[0][i]) < restLevel && std::fabs(sound.channels[1][i]) < restLevel;

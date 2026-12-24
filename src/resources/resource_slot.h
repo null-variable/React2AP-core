@@ -6,11 +6,13 @@
 namespace react2ap {
 
 struct Impulse;
+class Sample;
 class Wavetable;
 
 // Only the slot of the resource's kind is ever filled.
 struct ResourceSlot {
     SharedSlot<Impulse> impulse;
+    SharedSlot<Sample> sample;
     SharedSlot<Wavetable> wavetable;
 };
 

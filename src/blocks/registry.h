@@ -52,6 +52,7 @@ std::unique_ptr<Block> makeRandom(const Settings& settings);
 std::unique_ptr<Block> makeReverb(const Settings& settings);
 std::unique_ptr<Block> makeRingMod(const Settings& settings);
 std::unique_ptr<Block> makeRotary(const Settings& settings);
+std::unique_ptr<Block> makeSampler(const Settings& settings);
 std::unique_ptr<Block> makeSaturator(const Settings& settings);
 std::unique_ptr<Block> makeScope(const Settings& settings);
 std::unique_ptr<Block> makeSelect(const Settings& settings);

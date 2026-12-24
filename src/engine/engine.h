@@ -18,6 +18,7 @@
 namespace react2ap {
 
 struct Impulse;
+class Sample;
 class Wavetable;
 
 // Channel pointers of one bus, as many as the bus declares. Null means the host left it unconnected.
@@ -54,6 +55,7 @@ public:
     // Any thread but the audio thread, also while playing. Null empties the resource, which silences
     // the blocks that use it. Both return false when the graph has no such resource of that kind.
     bool setImpulse(std::string_view resource, std::shared_ptr<const Impulse> impulse);
+    bool setSample(std::string_view resource, std::shared_ptr<const Sample> sample);
     bool setWavetable(std::string_view resource, std::shared_ptr<const Wavetable> wavetable);
 
     // Message thread. activate allocates everything process needs.

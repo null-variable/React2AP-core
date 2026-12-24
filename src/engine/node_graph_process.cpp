@@ -63,6 +63,14 @@ bool NodeGraph::hasEnvelope() const {
     });
 }
 
+bool NodeGraph::playsOn() const {
+    return std::any_of(nodes.begin(), nodes.end(), [&](const RuntimeNode& n) {
+        // Before the first call it is not known yet which nodes are needed. Those that are skipped never end.
+        if (!n.block || (!fresh && !n.needed) || wantsBypass(n)) return false;
+        return n.block->playsOn() || (!n.subgraphs.empty() && n.subgraphs[0]->playsOn());
+    });
+}
+
 AudioView NodeGraph::process(const AudioView& input, int start, int frames) {
     if (fresh) clear();
 

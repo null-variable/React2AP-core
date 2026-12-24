@@ -168,7 +168,7 @@ void NodeGraph::buildSetting(RuntimeNode& n, const SettingSpec& spec) {
     const auto found = n.node->settings.find(spec.name);
     if (found == n.node->settings.end()) {
         if (spec.defaultValue) setConstant(setting, spec, *spec.defaultValue);
-        else if (spec.minCount > 0)  // The count comes first in the catalog, so it is already set.
+        else if (spec.minCount > 0 && spec.kind == SettingKind::float_)  // The count comes first in the catalog, so it is already set.
             setting.points[0] =
                 defaultFrequency(*n.spec, spec, static_cast<int>(n.settings[n.spec->countSetting].value()));
     } else if (const auto* constant = std::get_if<ConstValue>(&found->second)) {

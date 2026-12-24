@@ -76,6 +76,7 @@ private:
         std::shared_ptr<const ResourceFile> file;
         // Results. Only the one of the resource's kind is set, and none when loading failed.
         std::shared_ptr<const Impulse> impulse;
+        std::shared_ptr<const Sample> sample;
         std::shared_ptr<const Wavetable> wavetable;
         bool missing = false;
         std::string message;
