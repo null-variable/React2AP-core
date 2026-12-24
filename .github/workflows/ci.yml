@@ -27,6 +27,12 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+      # The budgets are meant for an Apple M1.
+      - name: Check the performance budgets
+        if: runner.os == 'macOS' && matrix.preset == 'release'
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          ./build/release/tests/react2ap_bench
 
   package:
     runs-on: macos-15
