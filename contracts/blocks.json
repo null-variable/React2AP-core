@@ -932,6 +932,20 @@
       "channels": "none",
       "modSource": "bipolar"
     },
+    "pitchDetect": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "source": { "kind": "choice", "options": ["pitch", "confidence"], "default": "pitch", "accepts": ["const"] },
+        "range": { "kind": "choice", "options": ["low", "mid", "high"], "default": "mid", "accepts": ["const"] },
+        "threshold": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 80, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "glide": { "kind": "float", "unit": "ms", "min": 0, "max": 500, "default": 10, "scale": { "kind": "linear" }, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "same",
+      "modSource": "bipolar"
+    },
     "oscillator": {
       "versions": [1],
       "ports": { "midiIn": "midi", "out": "audio" },

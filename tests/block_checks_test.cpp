@@ -63,7 +63,7 @@ std::vector<const BlockSpec*> testedBlocks() {
 }
 
 bool onlyMeasures(const BlockSpec& block) {
-    for (const char* name : {"analyzer", "meter", "loudness", "scope", "correlation", "envelopeFollower"})
+    for (const char* name : {"analyzer", "meter", "loudness", "scope", "correlation", "envelopeFollower", "pitchDetect"})
         if (block.name == name) return true;
     return false;
 }

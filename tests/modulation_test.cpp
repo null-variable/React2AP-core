@@ -328,6 +328,27 @@ TEST_CASE("meter and correlation as sources") {
     checkValues(render(gainFromAudio("correlation", ""), constant(9600, 1, -1)), {{1, 0}, {2, -1}, {500, -1}});
 }
 
+TEST_CASE("pitchDetect") {
+    // The gain that the source set, read where the sine is not close to 0.
+    const auto valueFor = [](const std::string& settings, const Stereo& input) {
+        const auto out = render(gainFromAudio("pitchDetect", settings), input);
+        size_t at = input[0].size() - 1;
+        while (std::fabs(input[0][at]) < 0.3f) --at;
+        return (decibels(out[0][at] / input[0][at]) + 48) / 36;
+    };
+    const auto a4 = sine(9600, 440.0 / 48000, 0.5);
+    CHECK(std::fabs(valueFor("", a4) - 0.15) < 5e-4);  // Note 69.
+    CHECK(std::fabs(valueFor(R"("range":{"const":"low"})", sine(9600, 110.0 / 48000, 0.5)) + 0.25) < 5e-4);
+    CHECK(valueFor(R"("source":{"const":"confidence"})", a4) > 0.95);
+    CHECK(std::fabs(valueFor("", constant(9600, 1, 1))) < 1e-4);
+    CHECK(std::fabs(valueFor(R"("source":{"const":"confidence"})", constant(9600, 1, 1))) < 1e-4);
+
+    // A level without a pitch keeps the last one.
+    auto stops = sine(19200, 440.0 / 48000, 0.5);
+    for (auto& channel : stops) std::fill(channel.begin() + 9600, channel.end(), 1.0f);
+    CHECK(std::fabs(valueFor(R"("threshold":{"const":95})", stops) - 0.15) < 2e-3);
+}
+
 TEST_CASE("the buffer size has no influence on sources that listen to audio") {
     const auto input = noise(24000);
     const auto check = [&](const Document& d) {
@@ -338,7 +359,7 @@ TEST_CASE("the buffer size has no influence on sources that listen to audio") {
             CHECK(largestDifference(render(d, input, size), whole) < 1e-5f);
         }
     };
-    for (const std::string type : {"envelopeFollower", "meter", "correlation"}) {
+    for (const std::string type : {"envelopeFollower", "meter", "correlation", "pitchDetect"}) {
         CAPTURE(type);
         check(gainFromAudio(type, ""));
 
@@ -368,7 +389,7 @@ TEST_CASE("a bypassed source that listens to audio passes it on and gives 0") {
 }
 
 TEST_CASE("resetting forgets the audio that was heard") {
-    for (const std::string type : {"envelopeFollower", "meter", "correlation"}) {
+    for (const std::string type : {"envelopeFollower", "meter", "correlation", "pitchDetect"}) {
         CAPTURE(type);
         const auto engine = makeEngine(gainFromAudio(type, ""));
         engine->activate(48000, 512);

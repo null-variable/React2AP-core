@@ -73,6 +73,7 @@ add_library(react2ap_engine STATIC
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp
   src/blocks/phaser/phaser.cpp
+  src/blocks/pitchDetect/pitchDetect.cpp
   src/blocks/polarity/polarity.cpp
   src/blocks/random/random.cpp
   src/blocks/reverb/reverb.cpp

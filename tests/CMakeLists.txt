@@ -36,6 +36,7 @@ add_executable(react2ap_tests
   modulation_test.cpp
   parameter_text_test.cpp
   partitioned_convolver_test.cpp
+  pitch_detector_test.cpp
   runner_test.cpp
   screen_test.cpp
   session_test.cpp

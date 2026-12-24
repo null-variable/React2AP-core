@@ -550,6 +550,12 @@ std::vector<BlockSpec> makeCatalog() {
                {choice("source", {"pitch", "velocity", "releaseVelocity", "gate", "pressure", "timbre", "random"},
                        "velocity", C)}),
 
+        // H. Pitch and spectrum
+        listener(block("pitchDetect",
+                       {choice("source", {"pitch", "confidence"}, "pitch", C), choice("range", {"low", "mid", "high"}, "mid", C),
+                        number("threshold", "%", 0, 100, 80, CP), number("glide", "ms", 0, 500, 10, CP)}),
+                 ModSource::bipolar),
+
         // I. Sound sources
         tableSource("oscillator", {choice("shape", {"sine", "triangle", "saw", "square"}, "saw"),
                                    number("pulseWidth", "%", 1, 99, 50, CPM)}),
