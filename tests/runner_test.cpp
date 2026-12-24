@@ -1,5 +1,3 @@
-#include <sys/wait.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -200,9 +198,7 @@ TEST_CASE("the runner program reports with JSON and exit codes") {
     const JobFolder folder;
     const auto start = [&](const std::string& arguments) {
         const auto command = "\"" REACT2AP_RUNNER_BINARY "\" " + arguments + " > \"" + (folder.path / "said").string() + "\"";
-        const int status = std::system(command.c_str());
-        REQUIRE(WIFEXITED(status));
-        return WEXITSTATUS(status);
+        return runCommand(command);
     };
     const auto said = [&] {
         std::ifstream in(folder.path / "said", std::ios::binary);

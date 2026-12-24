@@ -10,6 +10,13 @@
 
 #include "platform/files.h"
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace react2ap {
 namespace {
 
@@ -42,19 +49,33 @@ fs::path fileIn(const fs::path& folder, std::string_view name) {
     return folder / fromUtf8(std::string(name) + std::string(extension));
 }
 
+fs::path homeFolder() {
+#if defined(_WIN32)
+    // Not getenv, which loses the letters that the system's code page does not have.
+    std::wstring home(GetEnvironmentVariableW(L"USERPROFILE", nullptr, 0), L'\0');
+    home.resize(GetEnvironmentVariableW(L"USERPROFILE", home.data(), static_cast<DWORD>(home.size())));
+    return home;
+#else
+    const char* home = std::getenv("HOME");
+    return home ? home : "";
+#endif
+}
+
 }  // namespace
 
 fs::path userPresetFolder(const PluginInfo& plugin) {
-    const char* home = std::getenv("HOME");
-    if (!home || !*home) return {};
+    const auto home = homeFolder();
+    if (home.empty()) return {};
     const auto vendor = fromUtf8(toFolderName(plugin.vendor)), name = fromUtf8(toFolderName(plugin.name));
 #if defined(__APPLE__)
     // The container's Library/Audio is a link to the user's own folder, where a sandbox may not write.
     if (std::getenv("APP_SANDBOX_CONTAINER_ID"))
-        return fs::path(home) / "Library" / "Application Support" / vendor / name / "Presets";
-    return fs::path(home) / "Library" / "Audio" / "Presets" / vendor / name;
+        return home / "Library" / "Application Support" / vendor / name / "Presets";
+    return home / "Library" / "Audio" / "Presets" / vendor / name;
+#elif defined(_WIN32)
+    return home / "Documents" / vendor / name / "Presets";
 #else
-    return fs::path(home) / ".local" / "share" / vendor / name / "presets";
+    return home / ".local" / "share" / vendor / name / "presets";
 #endif
 }
 

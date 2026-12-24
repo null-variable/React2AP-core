@@ -34,7 +34,11 @@ int run(const std::filesystem::path& file) {
 
 }  // namespace
 
+#if defined(_WIN32)
+int wmain(int argc, wchar_t** argv) {  // The paths of main lose letters outside of the code page.
+#else
 int main(int argc, char** argv) {
+#endif
     if (argc != 2) {
         std::cerr << "usage: react2ap_runner <job.json>\n";
         return 2;

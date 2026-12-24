@@ -1,8 +1,6 @@
 #pragma once
 
 // Loads the built plugin and drives it the way a host does.
-#include <dlfcn.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -18,24 +16,11 @@
 #include "clap/clap.h"
 #include "doctest/doctest.h"
 #include "graph_json.h"
+#include "system.h"
 
 namespace react2ap::test {
 
 namespace fs = std::filesystem;
-
-// AddressSanitizer keeps the globals of an unloaded library registered, and then takes the library for
-// a second definition of itself when it is loaded again. The other builds do unload it.
-#if defined(__SANITIZE_ADDRESS__)
-constexpr int loadFlags = RTLD_LOCAL | RTLD_NOW | RTLD_NODELETE;
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-constexpr int loadFlags = RTLD_LOCAL | RTLD_NOW | RTLD_NODELETE;
-#else
-constexpr int loadFlags = RTLD_LOCAL | RTLD_NOW;
-#endif
-#else
-constexpr int loadFlags = RTLD_LOCAL | RTLD_NOW;
-#endif
 
 struct ParamChange {
     uint32_t time;
@@ -50,9 +35,10 @@ public:
         fs::create_directories(folder / "Contents" / "Resources");
         std::ofstream(folder / "Contents" / "Resources" / "graph.json", std::ios::binary) << graphJson;
 
-        library = dlopen(REACT2AP_CLAP_BINARY, loadFlags);
-        REQUIRE_MESSAGE(library, dlerror());
-        entry = static_cast<const clap_plugin_entry_t*>(dlsym(library, "clap_entry"));
+        std::string problem;
+        library = openLibrary(REACT2AP_CLAP_BINARY, problem);
+        REQUIRE_MESSAGE(library, problem);
+        entry = static_cast<const clap_plugin_entry_t*>(findSymbol(library, "clap_entry"));
         REQUIRE(entry);
         REQUIRE(entry->init(folder.string().c_str()));
         factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
@@ -99,7 +85,7 @@ public:
             plugin->destroy(plugin);
         }
         entry->deinit();
-        dlclose(library);
+        closeLibrary(library);
         std::error_code error;
         fs::remove_all(folder, error);
     }

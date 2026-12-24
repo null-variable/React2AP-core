@@ -358,9 +358,9 @@ TEST_CASE("the clap host learns that saved screen data has changed") {
 TEST_CASE("the clap host learns of a loaded preset") {
     // Keeps the test out of the user's own presets.
     struct Home {
-        explicit Home(const std::string& path) { setenv("HOME", path.c_str(), 1); }
-        ~Home() { setenv("HOME", before.c_str(), 1); }
-        std::string before = std::getenv("HOME") ? std::getenv("HOME") : "";
+        explicit Home(const std::string& path) { setVariable(homeVariable, path); }
+        ~Home() { setVariable(homeVariable, before); }
+        std::string before = std::getenv(homeVariable) ? std::getenv(homeVariable) : "";
     };
     const Home home((fs::temp_directory_path() / "react2ap-clap-home").string());
     Host host(leveled().json());
