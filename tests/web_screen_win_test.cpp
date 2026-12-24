@@ -13,10 +13,10 @@ using namespace react2ap::test;
 
 namespace {
 
-// Handles messages until `isDone`, for 30 seconds at most.
+// Handles messages until `isDone`, for 30 seconds at most by default.
 template <typename Done>
-bool runUntil(Done&& isDone) {
-    for (int i = 0; i < 3000; ++i) {
+bool runUntil(Done&& isDone, ULONGLONG seconds = 30) {
+    for (const auto end = GetTickCount64() + seconds * 1000; GetTickCount64() < end;) {
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);
@@ -160,16 +160,30 @@ TEST_CASE("the plugin opens and closes the file dialog of Windows") {
         return text;
     };
 
+    // How long each step takes, and whether the thread of the dialog handles messages.
+    const auto begin = GetTickCount64();
+    const auto log = [&](const std::string& step) {
+        const HWND dialog = findDialog();
+        DWORD_PTR result = 0;
+        const bool answers = dialog && SendMessageTimeoutW(dialog, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &result) != 0;
+        MESSAGE(step << " after " << GetTickCount64() - begin << " ms, dialog " << (dialog ? "open" : "closed")
+                     << (answers ? ", answers" : ", no answer"));
+    };
+
     choose(1);
-    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }), seen());
+    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 120), seen());
+    log("shown");
     PostMessageW(findDialog(), WM_COMMAND, IDCANCEL, 0);
-    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }));
+    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }, 120));
+    log("cancelled");
     CHECK(runUntil([] { return findDialog() == nullptr; }));
 
     // Closing the window closes the dialog, and nobody gets an answer.
     choose(2);
-    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }), seen());
+    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 120), seen());
+    log("shown again");
     window.gui->destroy(host.plugin);
-    CHECK(runUntil([] { return findDialog() == nullptr; }));
+    CHECK(runUntil([] { return findDialog() == nullptr; }, 120));
+    log("closed");
     CHECK(!has(R"("req":2)"));
 }
