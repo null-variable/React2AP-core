@@ -251,13 +251,11 @@ target_link_libraries(react2ap_runner PRIVATE react2ap_rendering)
 add_library(react2ap_hosting STATIC
   apps/devhost/app_memory.cpp apps/devhost/folder_watch.cpp apps/devhost/host.cpp apps/devhost/piano.cpp)
 target_link_libraries(react2ap_hosting PUBLIC react2ap_plugin)
-if(APPLE OR WIN32)
-  add_library(react2ap_window STATIC apps/devhost/audio.cpp)
-  target_link_libraries(react2ap_window PUBLIC react2ap_hosting)
-  # For `react2ap dev`.
-  add_executable(react2ap_devhost apps/devhost/main.cpp)
-  target_link_libraries(react2ap_devhost PRIVATE react2ap_window)
-endif()
+add_library(react2ap_window STATIC apps/devhost/audio.cpp)
+target_link_libraries(react2ap_window PUBLIC react2ap_hosting)
+# For `react2ap dev`.
+add_executable(react2ap_devhost apps/devhost/main.cpp)
+target_link_libraries(react2ap_devhost PRIVATE react2ap_window)
 if(APPLE)
   target_sources(react2ap_window PRIVATE apps/devhost/default_device_mac.cpp apps/devhost/window_mac.mm)
   set_source_files_properties(apps/devhost/window_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
@@ -287,6 +285,16 @@ elseif(WIN32)
   target_link_libraries(react2ap_window PUBLIC comctl32 winmm)
 
   add_executable(react2ap_app WIN32 apps/standalone/main_win.cpp)
+  target_include_directories(react2ap_app PRIVATE ${PROJECT_SOURCE_DIR})
+  target_link_libraries(react2ap_app PRIVATE react2ap_window)
+  set_target_properties(react2ap_app PROPERTIES
+    OUTPUT_NAME React2AP RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/standalone)
+else()
+  pkg_check_modules(react2ap_window_system REQUIRED IMPORTED_TARGET gtk+-3.0 x11 alsa)
+  target_sources(react2ap_window PRIVATE apps/devhost/default_device_linux.cpp apps/devhost/window_linux.cpp)
+  target_link_libraries(react2ap_window PUBLIC PkgConfig::react2ap_window_system Threads::Threads)
+
+  add_executable(react2ap_app apps/standalone/main_linux.cpp)
   target_include_directories(react2ap_app PRIVATE ${PROJECT_SOURCE_DIR})
   target_link_libraries(react2ap_app PRIVATE react2ap_window)
   set_target_properties(react2ap_app PROPERTIES

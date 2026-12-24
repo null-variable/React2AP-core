@@ -1,0 +1,26 @@
+diff --git a/choc/audio/io/choc_RtAudioPlayer.h b/choc/audio/io/choc_RtAudioPlayer.h
+index 418a68b..6589309 100644
+--- a/choc/audio/io/choc_RtAudioPlayer.h
++++ b/choc/audio/io/choc_RtAudioPlayer.h
+@@ -31,7 +31,6 @@
+  #define __WINDOWS_MM__ 1
+ #elif CHOC_LINUX
+  #define __LINUX_ALSA__
+- #define __UNIX_JACK__ 1
+ #endif
+ 
+ #define INCLUDED_VIA_CHOC_RTAUDIO 1
+@@ -318,7 +317,12 @@ private:
+         }
+         else
+         {
+-            CHOC_ASSERT (outputDeviceInfo != nullptr);
++            if (outputDeviceInfo == nullptr)
++            {
++                lastError = "There is no audio output device";
++                return false;
++            }
++
+             numOutputChannels = static_cast<choc::buffer::ChannelCount> (std::min (options.outputChannelCount,
+                                                                                    outputDeviceInfo->outputChannels));
+             outputChannelPointers.resize (numOutputChannels);

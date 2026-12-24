@@ -80,10 +80,13 @@ if(WIN32)
     REACT2AP_DEVHOST_BINARY="$<TARGET_FILE:react2ap_devhost>")
 endif()
 if(NOT APPLE AND NOT WIN32)
-  target_sources(react2ap_tests PRIVATE web_screen_linux_test.cpp)
+  target_sources(react2ap_tests PRIVATE devhost_linux_test.cpp web_screen_linux_test.cpp)
   target_link_libraries(react2ap_tests PRIVATE X11 Xtst)
-  add_dependencies(react2ap_tests react2ap_screen)
-  target_compile_definitions(react2ap_tests PRIVATE REACT2AP_SCREEN_BINARY="$<TARGET_FILE:react2ap_screen>")
+  add_dependencies(react2ap_tests react2ap_app react2ap_devhost react2ap_screen)
+  target_compile_definitions(react2ap_tests PRIVATE
+    REACT2AP_APP_BINARY="$<TARGET_FILE:react2ap_app>"
+    REACT2AP_DEVHOST_BINARY="$<TARGET_FILE:react2ap_devhost>"
+    REACT2AP_SCREEN_BINARY="$<TARGET_FILE:react2ap_screen>")
 endif()
 target_include_directories(react2ap_tests PRIVATE . ${PROJECT_SOURCE_DIR})
 target_compile_definitions(react2ap_tests PRIVATE

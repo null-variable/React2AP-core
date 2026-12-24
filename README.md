@@ -16,10 +16,10 @@ cmake --build --preset debug
 ./build/debug/tests/react2ap_tests
 ```
 
-On Linux it also needs GTK 3 and WebKitGTK, and the tests need an X server:
+On Linux it also needs ALSA, GTK 3 and WebKitGTK, and the tests need an X server:
 
 ```sh
-sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev libxtst-dev xvfb dbus
+sudo apt-get install libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxtst-dev xvfb dbus
 xvfb-run -a -s "-screen 0 1600x1200x24 -noreset" dbus-run-session -- ./build/debug/tests/react2ap_tests
 ```
 
@@ -107,10 +107,10 @@ before still running.
 ### As an app
 
 The same window makes a plugin a program of its own. On macOS that is `React2AP.app`, the app around the AUv3
-extension, which it runs with the files of the extension. On Windows it is `React2AP.exe`, with the files in the
-folder `Resources` next to it. The app does not watch the files. It keeps the plugin's state, the input, the tempo
-and whether the keyboard is on until the next start, in a folder with the plugin's id in
-`~/Library/Application Support` or `%USERPROFILE%\AppData\Roaming`.
+extension, which it runs with the files of the extension. On Windows it is `React2AP.exe` and on Linux
+`React2AP`, with the files in the folder `Resources` next to it. The app does not watch the files. It keeps the
+plugin's state, the input, the tempo and whether the keyboard is on until the next start, in a folder with the
+plugin's id in `~/Library/Application Support`, `%USERPROFILE%\AppData\Roaming` or `~/.local/share`.
 
 ## License
 

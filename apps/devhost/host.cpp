@@ -1,6 +1,11 @@
 #include "host.h"
 
+#if defined(__linux__)
+#include <poll.h>
+#endif
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -77,6 +82,27 @@ struct DevHost::Instance {
         static constexpr clap_host_log_t log{[](const clap_host_t* h, clap_log_severity severity, const char* message) {
             if (severity >= CLAP_LOG_ERROR) of(h).problem = message;
         }};
+#if defined(__linux__)
+        static constexpr clap_host_timer_support_t timer{
+            [](const clap_host_t* h, uint32_t milliseconds, clap_id* added) {
+                const auto period = std::chrono::milliseconds(milliseconds);
+                *added = ++of(h).lastTimer;
+                of(h).timers.push_back({*added, period, std::chrono::steady_clock::now() + period});
+                return true;
+            },
+            [](const clap_host_t* h, clap_id old) {
+                return std::erase_if(of(h).timers, [&](const Timer& known) { return known.id == old; }) > 0;
+            }};
+        static constexpr clap_host_posix_fd_support_t descriptor{
+            [](const clap_host_t* h, int added, clap_posix_fd_flags_t) {
+                of(h).descriptors.push_back(added);
+                return true;
+            },
+            [](const clap_host_t*, int, clap_posix_fd_flags_t) { return true; },
+            [](const clap_host_t* h, int old) { return std::erase(of(h).descriptors, old) > 0; }};
+        if (id == CLAP_EXT_TIMER_SUPPORT) return &timer;
+        if (id == CLAP_EXT_POSIX_FD_SUPPORT) return &descriptor;
+#endif
         if (id == CLAP_EXT_LOG) return &log;
         if (id == CLAP_EXT_PARAMS) return &params;
         if (id == CLAP_EXT_GUI) return &gui;
@@ -133,6 +159,34 @@ struct DevHost::Instance {
                                     }};
         return find<clap_plugin_state_t>(CLAP_EXT_STATE)->load(plugin, &stream);
     }
+
+#if defined(__linux__)
+    struct Timer {
+        clap_id id;
+        std::chrono::milliseconds period;
+        std::chrono::steady_clock::time_point next;
+    };
+
+    // The plugin may add and remove both while it is called.
+    void runEvents() {
+        for (const int watched : std::vector(descriptors)) {
+            pollfd wanted{watched, POLLIN, 0};
+            if (std::find(descriptors.begin(), descriptors.end(), watched) == descriptors.end() || poll(&wanted, 1, 0) <= 0) continue;
+            find<clap_plugin_posix_fd_support_t>(CLAP_EXT_POSIX_FD_SUPPORT)->on_fd(plugin, watched, CLAP_POSIX_FD_READ);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& due : std::vector(timers)) {
+            const auto known = std::find_if(timers.begin(), timers.end(), [&](const Timer& timer) { return timer.id == due.id; });
+            if (known == timers.end() || known->next > now) continue;
+            known->next = now + known->period;
+            find<clap_plugin_timer_support_t>(CLAP_EXT_TIMER_SUPPORT)->on_timer(plugin, due.id);
+        }
+    }
+
+    std::vector<Timer> timers;
+    std::vector<int> descriptors;
+    clap_id lastTimer = 0;
+#endif
 
     DevHost& owner;
     PluginBundle bundle;
@@ -213,6 +267,9 @@ void DevHost::update() {
         instance->find<clap_plugin_params_t>(CLAP_EXT_PARAMS)->flush(instance->plugin, &none, &all);
     }
     if (instance->wantsCall.exchange(false)) instance->plugin->on_main_thread(instance->plugin);
+#if defined(__linux__)
+    instance->runEvents();
+#endif
 }
 
 bool DevHost::setFile(const std::filesystem::path& path, std::string& message) {

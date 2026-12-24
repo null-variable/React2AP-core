@@ -1,11 +1,16 @@
 # Every dependency is pinned to a commit so that builds are reproducible.
 include(${CMAKE_CURRENT_LIST_DIR}/CPM.cmake)
 
-# choc (ISC): JSON parsing now, WebView embedding later. Header only.
+# choc (ISC): JSON, web views, and audio and MIDI devices. Header only.
+# The patch leaves out JACK, whose library every Linux system would need. PipeWire also serves ALSA.
+# It also gives an error when there is no output device, where choc would use a null pointer.
+# CMake may run the patch step again, so it leaves a patched source alone.
+set(audio_patch ${CMAKE_CURRENT_LIST_DIR}/patches/choc-audio-devices.patch)
 CPMAddPackage(
   NAME choc
   GIT_REPOSITORY https://github.com/Tracktion/choc.git
   GIT_TAG 80dac825ed75fc0d44dfe5cf79439f7b5344cbb4
+  PATCH_COMMAND git apply --reverse --check ${audio_patch} || git apply ${audio_patch}
   DOWNLOAD_ONLY YES
 )
 add_library(react2ap_choc INTERFACE)
