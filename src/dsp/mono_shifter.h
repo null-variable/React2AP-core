@@ -15,13 +15,23 @@
 
 namespace react2ap {
 
+// The planner of a MonoShifter that moves by what the settings say.
+struct FixedShift {
+    using Control = Shift;
+    void reset() {}
+    Shift plan(const Shift& shift, double /*period*/, double /*elapsed*/) { return shift; }
+};
+
 // Cuts the input into grains around marks one period apart and lays them out at the distance of the new
 // pitch. How fast a grain is read moves the formants. Without a pitch the grains give the input unchanged.
-// Times count input samples since the reset.
-class MonoShifter final : public Shifter {
+// The planner decides the shift of each grain with a pitch. Times count input samples since the reset.
+template <typename Planner>
+class MonoShifter final : public Shifter<typename Planner::Control> {
 public:
+    using Control = typename Planner::Control;
+
     // Allocates.
-    MonoShifter(double sampleRate, const PitchRange& range) {
+    MonoShifter(double sampleRate, const PitchRange& range, const Planner& newPlanner = {}) : planner(newPlanner) {
         detector.prepare(sampleRate, range);
         const double longest = sampleRate / range.lowest;
         latency = static_cast<int>(std::lround(2 * longest));
@@ -30,17 +40,18 @@ public:
         const size_t size = std::bit_ceil(static_cast<size_t>(reach) + 64);
         mask = static_cast<int64_t>(size) - 1;
         for (auto& channel : input) channel.resize(size);
-        shifts.resize(size);
-        reset({});
+        controls.resize(size);
+        reset(Control{});
     }
 
     int latencySamples() const override { return latency; }
     int64_t restSamples() const override { return reach; }
 
-    void reset(const Shift& shift) override {
+    void reset(const Control& control) override {
         detector.reset();
+        planner.reset();
         for (auto& channel : input) std::fill(channel.begin(), channel.end(), 0.0f);
-        std::fill(shifts.begin(), shifts.end(), shift);
+        std::fill(controls.begin(), controls.end(), control);
         now = 0;
         grainCount = 0;
         voiced = wasVoiced = false;
@@ -48,14 +59,14 @@ public:
         nextStart = -latency;
         nextLeft = restingPeriod;
         nextMark = nextStart + nextLeft;
-        lastSource = nextMark;
+        lastSource = lastMark = nextMark;
     }
 
-    void process(const std::array<float*, 2>& sound, const Shift* wanted, int count) override {
+    void process(const std::array<float*, 2>& sound, const Control* wanted, int count) override {
         for (int i = 0; i < count; ++i, ++now) {
             const auto at = static_cast<size_t>(now & mask);
             for (size_t c = 0; c < 2; ++c) input[c][at] = sound[c][i];
-            shifts[at] = wanted[i];
+            controls[at] = wanted[i];
             if (detector.push(0.5f * (sound[0][i] + sound[1][i]))) {
                 const auto& found = detector.result();
                 voiced = found.period > 0 && found.confidence >= leastConfidence;
@@ -94,7 +105,8 @@ private:
         double ratio = 1, rate = 1, length = restingPeriod;
         double source = mark;
         if (voiced) {
-            const Shift& shift = shifts[static_cast<size_t>(std::min(std::llround(mark), static_cast<long long>(now)) & mask)];
+            const Control& control = controls[static_cast<size_t>(std::min(std::llround(mark), static_cast<long long>(now)) & mask)];
+            const Shift shift = planner.plan(control, period, mark - lastMark);
             const bool movesFormants = shift.formant != shift.pitch;
             ratio = shiftRatio(shift.pitch);
             rate = movesFormants ? shiftRatio(shift.formant) : ratio;
@@ -105,12 +117,15 @@ private:
             source = lastSource + std::round((std::min(mark, latest) - lastSource) / length) * length;
             if (movesFormants) source += (wasVoiced ? 0.1 : 1.0) * distanceToPulse(source, length);
             while (source > latest) source -= length;
+        } else {
+            planner.reset();
         }
         const double right = length / rate, distance = length / ratio;
         if (grainCount < maxGrains)
             grains[grainCount++] = {mark, source - mark, rate, left, right, static_cast<float>(std::sqrt(distance / right))};
         wasVoiced = voiced;
         lastSource = source;
+        lastMark = mark;
         nextMark = mark + distance;
         nextLeft = right;
         nextStart = nextMark - right;
@@ -170,12 +185,13 @@ private:
     }
 
     PitchDetector detector;
+    Planner planner;
     int latency = 0;
     int64_t reach = 0;  // No grain reads further back than this.
     int64_t mask = 0;
     double restingPeriod = 1;  // The length of the grains without a pitch.
     std::array<std::vector<float>, 2> input;  // Rings, like the next.
-    std::vector<Shift> shifts;
+    std::vector<Control> controls;
     std::array<Grain, maxGrains> grains;
     size_t grainCount = 0;
 
@@ -183,6 +199,7 @@ private:
     bool voiced = false, wasVoiced = false;  // At the newest sample and at the last grain.
     double period = 1;
     double nextStart = 0, nextMark = 0, nextLeft = 1;
+    double lastMark = 0;
     double lastSource = 0;  // The middle of the last grain in the input.
 };
 

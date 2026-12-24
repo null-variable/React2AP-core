@@ -75,6 +75,7 @@ add_library(react2ap_engine STATIC
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp
   src/blocks/phaser/phaser.cpp
+  src/blocks/pitchCorrect/pitchCorrect.cpp
   src/blocks/pitchDetect/pitchDetect.cpp
   src/blocks/pitchShift/pitchShift.cpp
   src/blocks/polarity/polarity.cpp

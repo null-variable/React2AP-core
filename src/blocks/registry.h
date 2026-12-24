@@ -52,6 +52,7 @@ std::unique_ptr<Block> makeOscillator(const Settings& settings);
 std::unique_ptr<Block> makeOversample(const Settings& settings);
 std::unique_ptr<Block> makePan(const Settings& settings);
 std::unique_ptr<Block> makePhaser(const Settings& settings);
+std::unique_ptr<Block> makePitchCorrect(const Settings& settings);
 std::unique_ptr<Block> makePitchDetect(const Settings& settings);
 std::unique_ptr<Block> makePitchShift(const Settings& settings);
 std::unique_ptr<Block> makePolarity(const Settings& settings);

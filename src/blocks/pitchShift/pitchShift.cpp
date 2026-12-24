@@ -12,7 +12,7 @@ namespace {
 
 enum class Mode { poly, mono, instant };
 
-class PitchShift final : public ShiftingBlock {
+class PitchShift final : public ShiftingBlock<Shift> {
 public:
     explicit PitchShift(const Settings& settings)
         : semitones(settings["semitones"]),
@@ -22,16 +22,16 @@ public:
           preserveFormants(settings["preserveFormants"]) {}
 
 private:
-    std::unique_ptr<Shifter> makeShifter(const PrepareInfo& info) const override {
+    std::unique_ptr<Shifter<Shift>> makeShifter(const PrepareInfo& info) const override {
         switch (static_cast<Mode>(static_cast<int>(mode.value()))) {
-            case Mode::mono: return std::make_unique<MonoShifter>(info.sampleRate, pitchRanges[static_cast<size_t>(range.value())]);
+            case Mode::mono: return std::make_unique<MonoShifter<FixedShift>>(info.sampleRate, pitchRanges[static_cast<size_t>(range.value())]);
             case Mode::instant: return std::make_unique<InstantShifter>(info.sampleRate);
             case Mode::poly: break;
         }
         return std::make_unique<PolyShifter>(info.sampleRate, info.outputChannels);
     }
 
-    Shift shiftAt(int segment, int at) const override {
+    Shift controlAt(int segment, int at) const override {
         const float pitch = Glide(semitones, segment)(at) + Glide(fine, segment)(at) / 100;
         return {pitch, preserveFormants.value() != 0 ? 0 : pitch};
     }

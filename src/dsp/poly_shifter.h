@@ -14,7 +14,7 @@
 
 namespace react2ap {
 
-class PolyShifter final : public Shifter {
+class PolyShifter final : public Shifter<Shift> {
 public:
     // Allocates.
     PolyShifter(double sampleRate, int channelCount) : channels(static_cast<size_t>(channelCount)) {

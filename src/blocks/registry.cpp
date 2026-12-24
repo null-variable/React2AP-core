@@ -48,6 +48,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"oversample", makeOversample},
         {"pan", makePan},
         {"phaser", makePhaser},
+        {"pitchCorrect", makePitchCorrect},
         {"pitchDetect", makePitchDetect},
         {"pitchShift", makePitchShift},
         {"polarity", makePolarity},

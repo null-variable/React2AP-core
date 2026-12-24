@@ -115,6 +115,22 @@ SettingSpec detectorLowCut() { return logNumber("detectorLowCut", "Hz", 20, 2000
 SettingSpec detectorHighCut() { return logNumber("detectorHighCut", "Hz", 1000, 20000, 20000, CPM); }
 SettingSpec lookahead() { return changesLatency(choice("lookahead", {"0", "1", "2", "5", "10"}, "0")); }
 
+SettingSpec rootNote() {
+    return choice("root", {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}, "C");
+}
+
+// In the order of dsp/scales.h.
+Options scaleNames() {
+    return {"major", "minor", "harmonicMinor", "melodicMinor", "dorian", "phrygian", "lydian", "mixolydian",
+            "locrian", "majorPentatonic", "minorPentatonic", "blues", "wholeTone"};
+}
+
+Options scaleNamesWithChromatic() {
+    auto names = scaleNames();
+    names.insert(names.begin(), "chromatic");
+    return names;
+}
+
 // A modulation source without ports.
 BlockSpec source(std::string name, ModSource range, std::vector<SettingSpec> settings) {
     auto b = block(std::move(name), std::move(settings), TailKind::none, ChannelRule::none);
@@ -573,6 +589,11 @@ std::vector<BlockSpec> makeCatalog() {
               {number("semitones", "semitones", -12, 12, 0, CPM), changesLatency(choice("mode", {"poly", "mono"}, "mono")),
                changesLatency(choice("range", {"low", "mid", "high"}, "mid"))},
               TailKind::settings),
+        block("pitchCorrect",
+              {rootNote(), choice("scale", scaleNamesWithChromatic(), "chromatic"), number("speed", "ms", 0, 500, 20, CPM),
+               number("amount", "%", 0, 100, 100, CPM), number("tolerance", "cents", 0, 50, 0, CP),
+               number("reference", "Hz", 400, 480, 440, CP), changesLatency(choice("range", {"low", "mid", "high"}, "mid"))},
+              TailKind::settings),
         block("granular",
               {logNumber("size", "ms", 5, 500, 80, CPBM), logNumber("density", "Hz", 0.5, 200, 25, CPBM),
                number("position", "ms", 0, 2000, 0, CPBM), number("positionJitter", "ms", 0, 500, 20, CPM),
@@ -603,11 +624,7 @@ std::vector<BlockSpec> makeCatalog() {
         chord(),
         midiBlock("transpose", {integer("semitones", "semitones", -48, 48, 0, CP)}),
         midiBlock("scaleQuantize",
-                  {choice("root", {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}, "C"),
-                   choice("scale",
-                          {"major", "minor", "harmonicMinor", "melodicMinor", "dorian", "phrygian", "lydian", "mixolydian",
-                           "locrian", "majorPentatonic", "minorPentatonic", "blues", "wholeTone"},
-                          "major"),
+                  {rootNote(), choice("scale", scaleNames(), "major"),
                    choice("mode", {"nearest", "up", "down", "drop"}, "nearest")}),
         midiBlock("velocityCurve", {number("curve", "%", -100, 100, 0, CP), integer("min", "", 1, 127, 1, CP),
                                     integer("max", "", 1, 127, 127, CP)}),

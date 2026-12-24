@@ -989,6 +989,22 @@
       "tail": "settings",
       "channels": "same"
     },
+    "pitchCorrect": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "root": { "kind": "choice", "options": ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"], "default": "C", "accepts": ["const", "param"] },
+        "scale": { "kind": "choice", "options": ["chromatic", "major", "minor", "harmonicMinor", "melodicMinor", "dorian", "phrygian", "lydian", "mixolydian", "locrian", "majorPentatonic", "minorPentatonic", "blues", "wholeTone"], "default": "chromatic", "accepts": ["const", "param"] },
+        "speed": { "kind": "float", "unit": "ms", "min": 0, "max": 500, "default": 20, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "amount": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "tolerance": { "kind": "float", "unit": "cents", "min": 0, "max": 50, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "reference": { "kind": "float", "unit": "Hz", "min": 400, "max": 480, "default": 440, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "range": { "kind": "choice", "options": ["low", "mid", "high"], "default": "mid", "accepts": ["const", "param"], "latency": true }
+      },
+      "latency": "settings",
+      "tail": "settings",
+      "channels": "same"
+    },
     "granular": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },

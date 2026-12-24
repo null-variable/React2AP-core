@@ -18,6 +18,8 @@ struct Shift {
 
 inline double shiftRatio(float semitones) { return std::exp2(static_cast<double>(semitones) / 12); }
 
+// `Control` holds what the settings ask for at one sample.
+template <typename Control>
 class Shifter {
 public:
     virtual ~Shifter() = default;
@@ -25,14 +27,14 @@ public:
     virtual int latencySamples() const = 0;
     // After this many silent samples nothing is left to play.
     virtual int64_t restSamples() const = 0;
-    // Starts anew, as if `shift` had been set for a long time.
-    virtual void reset(const Shift& shift) = 0;
+    // Starts anew, as if `control` had been set for a long time.
+    virtual void reset(const Control& control) = 0;
     // In place. In mono both channels hold the same samples.
-    virtual void process(const std::array<float*, 2>& sound, const Shift* shifts, int count) = 0;
+    virtual void process(const std::array<float*, 2>& sound, const Control* controls, int count) = 0;
 };
 
 // Two taps that move through a short delay line, half a window apart. Each is silent while it jumps back.
-class InstantShifter final : public Shifter {
+class InstantShifter final : public Shifter<Shift> {
 public:
     // Allocates.
     explicit InstantShifter(double sampleRate) : window(std::round(0.04 * sampleRate)) {

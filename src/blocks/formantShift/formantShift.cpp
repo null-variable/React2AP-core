@@ -10,18 +10,18 @@
 namespace react2ap {
 namespace {
 
-class FormantShift final : public ShiftingBlock {
+class FormantShift final : public ShiftingBlock<Shift> {
 public:
     explicit FormantShift(const Settings& settings)
         : semitones(settings["semitones"]), mode(settings["mode"]), range(settings["range"]) {}
 
 private:
-    std::unique_ptr<Shifter> makeShifter(const PrepareInfo& info) const override {
+    std::unique_ptr<Shifter<Shift>> makeShifter(const PrepareInfo& info) const override {
         if (mode.value() == 0) return std::make_unique<PolyShifter>(info.sampleRate, info.outputChannels);
-        return std::make_unique<MonoShifter>(info.sampleRate, pitchRanges[static_cast<size_t>(range.value())]);
+        return std::make_unique<MonoShifter<FixedShift>>(info.sampleRate, pitchRanges[static_cast<size_t>(range.value())]);
     }
 
-    Shift shiftAt(int segment, int at) const override { return {0, Glide(semitones, segment)(at)}; }
+    Shift controlAt(int segment, int at) const override { return {0, Glide(semitones, segment)(at)}; }
 
     const Setting& semitones;
     const Setting& mode;
