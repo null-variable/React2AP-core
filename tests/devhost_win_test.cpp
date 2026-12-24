@@ -7,8 +7,8 @@
 #include <iterator>
 #include <string>
 
+#include "clap_host.h"
 #include "doctest/doctest.h"
-#include "graph_json.h"
 #include "screen_page.h"
 
 using namespace react2ap::test;
