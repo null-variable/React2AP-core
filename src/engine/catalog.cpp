@@ -212,6 +212,24 @@ BlockSpec noise() {
     return b;
 }
 
+BlockSpec midiBlock(std::string name, std::vector<SettingSpec> settings) {
+    auto b = block(std::move(name), std::move(settings), TailKind::none, ChannelRule::none);
+    b.ports = {input("midiIn", PortKind::midi), output("midiOut", PortKind::midi)};
+    return b;
+}
+
+BlockSpec chord() {
+    constexpr int maxNotes = 8;
+    std::vector<SettingSpec> settings{integer("notes", "", 1, maxNotes, 3, C)};
+    for (int n = 1; n <= maxNotes; ++n)
+        settings.push_back(existsFrom(
+            n, integer("note" + std::to_string(n), "semitones", -48, 48, n == 2 ? 4 : n == 3 ? 7 : 0, CP)));
+    settings.push_back(number("strum", "ms", 0, 500, 0, CP));
+    auto b = midiBlock("chord", std::move(settings));
+    b.countSetting = "notes";
+    return b;
+}
+
 BlockSpec stepSequencer() {
     constexpr int maxSteps = 32;
     std::vector<SettingSpec> settings{integer("steps", "", 1, maxSteps, 16, C)};
@@ -539,6 +557,26 @@ std::vector<BlockSpec> makeCatalog() {
         fm(),
         noise(),
         sampler(),
+
+        // J. MIDI
+        midiBlock("arpeggiator", {choice("pattern", {"up", "down", "upDown", "played", "random", "chord"}, "up"),
+                                  logNumber("rate", "Hz", 0.1, 50, 8, CPB), integer("octaves", "", 1, 4, 1, CP),
+                                  number("gate", "%", 1, 200, 50, CP), number("swing", "%", 0, 75, 0, CP),
+                                  toggle("hold", false), toggle("sync", true), integer("seed", "", 0, 65535, 0, C)}),
+        chord(),
+        midiBlock("transpose", {integer("semitones", "semitones", -48, 48, 0, CP)}),
+        midiBlock("scaleQuantize",
+                  {choice("root", {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}, "C"),
+                   choice("scale",
+                          {"major", "minor", "harmonicMinor", "melodicMinor", "dorian", "phrygian", "lydian", "mixolydian",
+                           "locrian", "majorPentatonic", "minorPentatonic", "blues", "wholeTone"},
+                          "major"),
+                   choice("mode", {"nearest", "up", "down", "drop"}, "nearest")}),
+        midiBlock("velocityCurve", {number("curve", "%", -100, 100, 0, CP), integer("min", "", 1, 127, 1, CP),
+                                    integer("max", "", 1, 127, 127, CP)}),
+        midiBlock("noteFilter", {integer("keyLow", "", 0, 127, 0, CP), integer("keyHigh", "", 0, 127, 127, CP),
+                                 integer("velocityLow", "", 1, 127, 1, CP), integer("velocityHigh", "", 1, 127, 127, CP),
+                                 integer("channel", "", 0, 16, 0, CP)}),
 
         // K. Analysis
         block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),

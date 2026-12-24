@@ -26,12 +26,21 @@ void NodeGraph::clear() {
         n.needed = n.running = n.started = false;
         n.quietInput = n.quietOutput = 0;
         for (auto& port : n.inputs) port.used = false;
+        if (n.midiOutput) {
+            n.block->reset();
+            n.midiOutput->reset();
+        }
         if (n.isListening()) {
             n.block->reset();
             n.source->count = 0;
             n.source->listening = false;
         }
     }
+}
+
+void NodeGraph::beginBuffer() {
+    for (auto& n : nodes)
+        if (n.midiOutput) n.midiOutput->beginBuffer();
 }
 
 void NodeGraph::restartSources() {
@@ -119,6 +128,10 @@ bool NodeGraph::hasMovingWholeNumbers() const {
 
 void NodeGraph::findNeededNodes(bool anyNeeded) {
     for (auto& n : nodes) {
+        if (n.midiOutput) {
+            n.midiBypassed = wantsBypass(n);
+            continue;
+        }
         const bool wasNeeded = n.needed;
         n.needed = n.alwaysNeeded && anyNeeded && (!n.source || !n.inputs.empty());
         if (!wasNeeded) {
@@ -160,9 +173,25 @@ void NodeGraph::run(int frames) {
             gatherMidi(n);
             continue;
         }
+        if (n.midiOutput) {
+            runMidiBlock(n, frames);
+            continue;
+        }
         if (n.isGenerator()) gatherMidi(n);
         processNode(n, frames);
     }
+}
+
+void NodeGraph::runMidiBlock(RuntimeNode& n, int frames) {
+    gatherMidi(n);
+    n.midiOutput->beginChunk();
+    auto args = argsFor(n, frames);
+    args.midiOutput = n.midiOutput.get();
+    args.bypassed = n.midiBypassed;
+    n.block->process(args);
+    const auto sent = n.midiOutput->events();
+    n.midi.assign(sent.begin(), sent.end());
+    n.running = !n.block->isResting();
 }
 
 void NodeGraph::gatherMidi(RuntimeNode& n) const {

@@ -156,6 +156,7 @@ struct Engine::Impl {
     bool process(const ProcessData& data) {
         const FlushDenormals flush;
         store.beginBuffer(data.events);
+        nodes.beginBuffer();
         timeline.offline = data.offline;
         timeline.midi = data.midi;
         timeline.bufferStart = timeline.position;
@@ -316,7 +317,7 @@ bool Engine::process(const ProcessData& data) { return impl->process(data); }
 size_t Engine::midiOutputCapacity() const {
     size_t capacity = 0;
     for (const auto& n : impl->nodes.all())
-        if (n.isOutput() && n.isMidiBus) capacity += maxMidiEvents * n.midiSources.size();
+        if (n.isOutput() && n.isMidiBus) capacity += n.midi.capacity();
     return capacity;
 }
 int Engine::latencySamples() const { return impl->nodes.latencySamples(); }

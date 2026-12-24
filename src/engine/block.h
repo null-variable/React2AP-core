@@ -16,6 +16,7 @@
 namespace react2ap {
 
 struct ResourceSlot;
+class MidiOutput;
 class StreamSource;
 
 // Values only change on a grid of 16 samples counted from activation, never from the start of a
@@ -170,6 +171,8 @@ struct ProcessArgs {
     double* heard = nullptr;
     std::span<const MidiEvent> midi = {};  // Only for blocks without an audio input. Counts from the first sample.
     const Setting* pitch = nullptr;  // Only inside a voice: its pitch in semitones.
+    MidiOutput* midiOutput = nullptr;  // Only for MIDI blocks, which put everything they send here.
+    bool bypassed = false;  // Only for MIDI blocks, which also run while bypassed.
 
     const OutputView& output() const { return outputs[0]; }
 };

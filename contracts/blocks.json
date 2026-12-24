@@ -1477,6 +1477,91 @@
       "tail": "infinite",
       "channels": "stereo"
     },
+    "arpeggiator": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "midiOut": "midi" },
+      "settings": {
+        "pattern": { "kind": "choice", "options": ["up", "down", "upDown", "played", "random", "chord"], "default": "up", "accepts": ["const", "param"] },
+        "rate": { "kind": "float", "unit": "Hz", "min": 0.1, "max": 50, "default": 8, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats"] },
+        "octaves": { "kind": "int", "unit": null, "min": 1, "max": 4, "default": 1, "accepts": ["const", "param"] },
+        "gate": { "kind": "float", "unit": "%", "min": 1, "max": 200, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "swing": { "kind": "float", "unit": "%", "min": 0, "max": 75, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "hold": { "kind": "bool", "default": false, "accepts": ["const", "param"] },
+        "sync": { "kind": "bool", "default": true, "accepts": ["const", "param"] },
+        "seed": { "kind": "int", "unit": null, "min": 0, "max": 65535, "default": 0, "accepts": ["const"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none"
+    },
+    "chord": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "midiOut": "midi" },
+      "countSetting": "notes",
+      "settings": {
+        "notes": { "kind": "int", "unit": null, "min": 1, "max": 8, "default": 3, "accepts": ["const"] },
+        "note1": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"], "minCount": 1 },
+        "note2": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 4, "accepts": ["const", "param"], "minCount": 2 },
+        "note3": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 7, "accepts": ["const", "param"], "minCount": 3 },
+        "note4": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"], "minCount": 4 },
+        "note5": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"], "minCount": 5 },
+        "note6": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"], "minCount": 6 },
+        "note7": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"], "minCount": 7 },
+        "note8": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"], "minCount": 8 },
+        "strum": { "kind": "float", "unit": "ms", "min": 0, "max": 500, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none"
+    },
+    "transpose": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "midiOut": "midi" },
+      "settings": {
+        "semitones": { "kind": "int", "unit": "semitones", "min": -48, "max": 48, "default": 0, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none"
+    },
+    "scaleQuantize": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "midiOut": "midi" },
+      "settings": {
+        "root": { "kind": "choice", "options": ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"], "default": "C", "accepts": ["const", "param"] },
+        "scale": { "kind": "choice", "options": ["major", "minor", "harmonicMinor", "melodicMinor", "dorian", "phrygian", "lydian", "mixolydian", "locrian", "majorPentatonic", "minorPentatonic", "blues", "wholeTone"], "default": "major", "accepts": ["const", "param"] },
+        "mode": { "kind": "choice", "options": ["nearest", "up", "down", "drop"], "default": "nearest", "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none"
+    },
+    "velocityCurve": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "midiOut": "midi" },
+      "settings": {
+        "curve": { "kind": "float", "unit": "%", "min": -100, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param"] },
+        "min": { "kind": "int", "unit": null, "min": 1, "max": 127, "default": 1, "accepts": ["const", "param"] },
+        "max": { "kind": "int", "unit": null, "min": 1, "max": 127, "default": 127, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none"
+    },
+    "noteFilter": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "midiOut": "midi" },
+      "settings": {
+        "keyLow": { "kind": "int", "unit": null, "min": 0, "max": 127, "default": 0, "accepts": ["const", "param"] },
+        "keyHigh": { "kind": "int", "unit": null, "min": 0, "max": 127, "default": 127, "accepts": ["const", "param"] },
+        "velocityLow": { "kind": "int", "unit": null, "min": 1, "max": 127, "default": 1, "accepts": ["const", "param"] },
+        "velocityHigh": { "kind": "int", "unit": null, "min": 1, "max": 127, "default": 127, "accepts": ["const", "param"] },
+        "channel": { "kind": "int", "unit": null, "min": 0, "max": 16, "default": 0, "accepts": ["const", "param"] }
+      },
+      "latency": "none",
+      "tail": "none",
+      "channels": "none"
+    },
     "analyzer": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },

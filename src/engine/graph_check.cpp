@@ -40,6 +40,11 @@ bool needsVoice(const Node& node) {
            node.type == "sampler";
 }
 
+// Whether the block changes the MIDI of the whole plugin.
+bool isMidiBlock(const Node& node) {
+    return node.type != "busIn" && findBlock(node.type)->findPort("midiOut", false);
+}
+
 class Checker {
 public:
     Checker(const Graph& g, std::vector<GraphError>& e) : graph(g), errors(e) {}
@@ -112,6 +117,12 @@ private:
             if (!from) fail("E_PORT", at + ".from", "No such output: " + edges[i].from.node + ":" + edges[i].from.port);
             if (!to) fail("E_PORT", at + ".to", "No such input: " + edges[i].to.node + ":" + edges[i].to.port);
             if (from && to && *from != *to) fail("E_PORT", at, "Audio and MIDI ports cannot be connected");
+            // Sources run before the MIDI blocks, so they would never hear them.
+            const auto sender = byId.find(edges[i].from.node);
+            const auto target = byId.find(edges[i].to.node);
+            if (from == PortKind::midi && to == PortKind::midi && sender != byId.end() && target != byId.end() &&
+                isMidiBlock(*sender->second) && findBlock(target->second->type)->modSource != ModSource::none)
+                fail("E_PORT", at, "Modulation sources only take MIDI from an input");
         }
         if (hasCycle(nodes, edges)) fail("E_CYCLE", path + ".edges", "Loops are only possible with a feedback node");
     }
@@ -220,11 +231,14 @@ private:
         collectSubgraphs(graph.nodes, true, inside);
         collectSubgraphs(graph.nodes, false, outside);
 
-        const auto check = [&](const std::vector<Node>& nodes, const std::string& path, bool isTop, bool isOutside) {
+        const auto check = [&](const std::vector<Node>& nodes, const std::string& path, bool isTop, bool isOutside,
+                               bool isInside) {
             for (size_t i = 0; i < nodes.size(); ++i) {
                 const auto at = indexPath(path + ".nodes", i);
                 if (isOutside && needsVoice(nodes[i]))
                     fail("E_VOICES", at, nodes[i].type + " only works inside voices");
+                if (isInside && isMidiBlock(nodes[i]))
+                    fail("E_VOICES", at, nodes[i].type + " cannot be inside voices");
                 if (nodes[i].type != "voices") continue;
                 if (!isTop) fail("E_VOICES", at, "voices cannot be inside a subgraph");
                 else if (graph.plugin.kind != PluginKind::instrument)
@@ -237,9 +251,10 @@ private:
                     fail("E_RANGE", at + ".settings.unison", "Must not be larger than count");
             }
         };
-        check(graph.nodes, "graph", true, true);
+        check(graph.nodes, "graph", true, true, false);
         for (size_t i = 0; i < graph.subgraphs.size(); ++i)
-            check(graph.subgraphs[i].nodes, indexPath("subgraphs", i), false, outside.contains(graph.subgraphs[i].id));
+            check(graph.subgraphs[i].nodes, indexPath("subgraphs", i), false, outside.contains(graph.subgraphs[i].id),
+                  inside.contains(graph.subgraphs[i].id));
 
         // The screen could not tell the voices apart.
         for (size_t i = 0; i < graph.streams.size(); ++i)

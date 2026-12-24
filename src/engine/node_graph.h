@@ -15,6 +15,7 @@
 #include "engine/block.h"
 #include "engine/catalog.h"
 #include "engine/graph.h"
+#include "engine/midi_output.h"
 #include "engine/parameters.h"
 #include "engine/signal_path.h"
 #include "resources/resource_slot.h"
@@ -110,6 +111,8 @@ struct RuntimeNode {
     bool isMidiBus = false;
     std::vector<size_t> midiSources;  // Nodes whose MIDI comes in here.
     std::vector<MidiEvent> midi;      // What the node passes on in this chunk, in time order.
+    std::unique_ptr<MidiOutput> midiOutput;  // Only for MIDI blocks. They always run, and never count as needed.
+    bool midiBypassed = false;  // Only for MIDI blocks. Changes on grid points.
     std::vector<InputPort> inputs;
     std::vector<AudioView> views;  // One for each input.
     int outputChannels = 1;
@@ -144,7 +147,7 @@ struct RuntimeNode {
     bool isOutput() const { return node->type == "busOut"; }
     bool canBypass() const { return constantBypass || bypassParameter; }
     // Whether the block makes sound without an audio input.
-    bool isGenerator() const { return block && !source && inputs.empty(); }
+    bool isGenerator() const { return block && !source && !midiOutput && inputs.empty(); }
     // Whether something uses the value that the node takes from its audio.
     bool isListening() const { return source && source->used && !inputs.empty(); }
     bool isSilent() const {
@@ -179,6 +182,8 @@ public:
     void clear();
     // Starts the modulation sources anew, in subgraphs too.
     void restartSources();
+    // Before the first chunk of each buffer of the host.
+    void beginBuffer();
     // Frees everything prepare allocated.
     void release();
     // Brings the settings to `start`, counted from the beginning of the engine's chunk in samples of
@@ -225,6 +230,7 @@ private:
     void silenceOutputs(RuntimeNode& n) const;
     AudioView gather(InputPort& port, int frames);
     void processNode(RuntimeNode& n, int frames);
+    void runMidiBlock(RuntimeNode& n, int frames);
     void runBlock(RuntimeNode& n, bool silent, int frames);
     void listen(RuntimeNode& n, int frames);
     ProcessArgs argsFor(const RuntimeNode& n, int frames) const;

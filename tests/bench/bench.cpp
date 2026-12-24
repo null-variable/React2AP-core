@@ -34,6 +34,7 @@ struct Entry {
     std::string sources = "";  // Modulation source nodes.
     bool listens = false;      // The source l hears the input.
     int notes = 0;             // How many keys an instrument holds. An effect has none.
+    bool isMidi = false;       // A MIDI plugin, whose keys go down and up all the time.
 };
 
 std::string eqBands() {
@@ -70,7 +71,10 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     d.nodes = node("n", entry.type, entry.settings) + (entry.sources.empty() ? "" : ",") + entry.sources;
     d.edges = (entry.type == "noise" ? "" : edge("input_main:out", "n:in") + ",") + edge("n:out", "output_main:in");
     if (entry.listens) d.edges += "," + edge("input_main:out", "l:in");
-    if (entry.notes > 0) {
+    if (entry.isMidi) {
+        d.isMidi = true;
+        d.edges = edge("input_keys:midiOut", "n:midiIn") + "," + edge("n:midiOut", "output_keys:midiIn");
+    } else if (entry.notes > 0) {
         d.isInstrument = true;
         d.edges = edge("input_keys:midiOut", "n:midiIn") + "," + edge("n:out", "output_main:in");
     }
@@ -94,8 +98,12 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
     engine->setSubscribed("s", !entry.stream.empty());
     engine->activate(sampleRate, bufferSize);
 
-    std::vector<MidiEvent> keys;
-    for (int n = 0; n < entry.notes; ++n) keys.push_back({0, {0x90, static_cast<uint8_t>(40 + 2 * n), 100}});
+    std::vector<MidiEvent> keys, sent;
+    sent.reserve(engine->midiOutputCapacity());
+    const auto addKeys = [&](uint8_t status) {
+        for (int n = 0; n < entry.notes; ++n) keys.push_back({0, {status, static_cast<uint8_t>(40 + 2 * n), 100}});
+    };
+    if (!entry.isMidi) addKeys(0x90);
 
     std::array<std::array<float, bufferSize>, 2> out{};
     double best = 1e9;
@@ -105,8 +113,12 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
             const HostInput in{{input[0].data() + b * bufferSize, input[1].data() + b * bufferSize}};
             const HostOutput output{{out[0].data(), out[1].data()}};
             const std::span<const HostInput> inputs(&in, entry.notes > 0 ? 0 : 1);
-            engine->process({inputs, {&output, 1}, {}, bufferSize, 120, false, std::nullopt, keys});
-            keys.clear();  // They stay down.
+            const std::span<const HostOutput> outputs(&output, entry.isMidi ? 0 : 1);
+            // Down for 43 ms and up for as long.
+            if (entry.isMidi && b % 16 == 0) addKeys(b % 32 == 0 ? 0x90 : 0x80);
+            sent.clear();
+            engine->process({inputs, outputs, {}, bufferSize, 120, false, std::nullopt, keys, &sent});
+            keys.clear();  // Those of an instrument stay down.
         }
         const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - start;
         best = std::min(best, spent.count() * sampleRate / (static_cast<double>(buffers) * bufferSize) * 100);
@@ -192,6 +204,12 @@ int main() {
                       edge("sub_in:midiOut", "b:midiIn") + "," + edge("o:out", "f:in") + "," + edge("f:out", "g:in") + "," +
                       edge("g:out", "sub_out:in")),
          "", "", false, 16},
+        {"arpeggiator", "arpeggiator", R"("rate":{"const":50},"hold":{"const":true})", 0.01, "", "", "", false, 4, true},
+        {"chord", "chord", R"("strum":{"const":5})", 0.01, "", "", "", false, 4, true},
+        {"transpose", "transpose", R"("semitones":{"const":5})", 0.01, "", "", "", false, 4, true},
+        {"scaleQuantize", "scaleQuantize", "", 0.01, "", "", "", false, 4, true},
+        {"velocityCurve", "velocityCurve", R"("curve":{"const":50})", 0.01, "", "", "", false, 4, true},
+        {"noteFilter", "noteFilter", "", 0.01, "", "", "", false, 4, true},
         {"analyzer, idle", "analyzer", "", 0.01},
         {"analyzer, subscribed", "analyzer", "", 0.2, "", "spectrum"},
         {"meter, idle", "meter", "", 0.01},

@@ -139,6 +139,9 @@ void NodeGraph::buildNode(const Node& node) {
         for (const auto& inner : n.subgraphs[0]->nodes) n.alwaysNeeded |= inner.alwaysNeeded && !inner.isOutput();
     }
     n.block = createBlock(node.type, n.settings);
+    if (std::any_of(spec.ports.begin(), spec.ports.end(),
+                    [](const PortSpec& port) { return !port.isInput && port.kind == PortKind::midi; }))
+        n.midiOutput = std::make_unique<MidiOutput>();
     if (spec.modSource != ModSource::none) {
         n.source = std::make_unique<SourceValues>();
         n.source->used = std::any_of(graph.streams.begin(), graph.streams.end(), [&](const Stream& stream) {
@@ -247,8 +250,14 @@ void NodeGraph::connect(const std::vector<Edge>& edges) {
         if (from && to) target.inputs[*to].sources.push_back({byId.at(edge.from.node), *from, {}});
         else target.midiSources.push_back(byId.at(edge.from.node));
     }
-    for (auto& n : nodes)
-        if (n.isMidiBus || n.isGenerator()) n.midi.reserve(maxMidiEvents * std::max<size_t>(n.midiSources.size(), 1));
+    for (auto& n : nodes) {
+        if (!n.isMidiBus && !n.midiOutput && !n.isGenerator()) continue;
+        const size_t capacity = n.midiOutput ? MidiOutput::capacity : maxMidiEvents;
+        size_t incoming = 0;
+        for (const size_t source : n.midiSources)
+            incoming += nodes[source].midiOutput ? MidiOutput::capacity : maxMidiEvents;
+        n.midi.reserve(std::max(capacity, incoming));
+    }
 }
 
 // Puts every node after its sources, those of modulation included, otherwise keeping the order of the file.
@@ -368,6 +377,7 @@ void NodeGraph::prepareNode(RuntimeNode& n) {
     n.needed = n.running = n.started = false;
     n.quietInput = n.quietOutput = 0;
     n.outputLatency = n.inputLatency;
+    if (n.midiOutput) n.midiOutput->reset();
     if (n.source && n.inputs.empty()) {
         for (auto& binding : n.bindings) {
             binding.setting->points.assign(static_cast<size_t>(maxFrames / controlInterval + 3), 0.0);

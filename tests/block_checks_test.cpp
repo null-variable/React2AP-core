@@ -54,7 +54,7 @@ std::vector<const BlockSpec*> testedBlocks() {
     std::vector<const BlockSpec*> blocks;
     for (const auto& block : blockCatalog())
         // These checks send audio through the block. modulation_test.cpp checks the modulation sources
-        // without audio, and voices_test.cpp what plays notes.
+        // without audio, voices_test.cpp what plays notes, and midi_blocks_test.cpp the MIDI blocks.
         if (block.name != "busIn" && block.name != "busOut" &&
             std::any_of(block.ports.begin(), block.ports.end(),
                         [](const PortSpec& p) { return p.isInput && p.kind == PortKind::audio; }))

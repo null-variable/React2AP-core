@@ -38,29 +38,33 @@ inline std::string choiceParam(const std::string& id, const std::string& options
            R"(],"automatable":true,"flags":[]})";
 }
 
-// An effect with a stereo input and output, or an instrument with keys and a stereo output. The bus nodes
-// are added to `nodes`.
+// An effect with a stereo input and output, an instrument with keys and a stereo output, or a MIDI plugin
+// with keys in and out. The bus nodes are added to `nodes`.
 struct Document {
     std::string parameters, nodes, edges, resources, subgraphs, streams, migrations;
     std::string version = "1.0";
     bool hasKeys = false;  // Adds a MIDI input with the node input_keys.
     bool isInstrument = false;  // Has the MIDI input, but no audio input.
+    bool isMidi = false;  // Has the MIDI input and the node output_keys, but no audio.
 
     std::string json() const {
-        const bool takesMidi = hasKeys || isInstrument;
-        const auto busNodes = (isInstrument ? "" : node("input_main", "busIn", R"("bus":{"const":"main"})") + ",") +
-                              node("output_main", "busOut", R"("bus":{"const":"main"})") +
+        const bool takesMidi = hasKeys || isInstrument || isMidi;
+        const auto busNodes = (isInstrument || isMidi ? "" : node("input_main", "busIn", R"("bus":{"const":"main"})") + ",") +
+                              (isMidi ? node("output_keys", "busOut", R"("bus":{"const":"keys"})")
+                                      : node("output_main", "busOut", R"("bus":{"const":"main"})")) +
                               (takesMidi ? "," + node("input_keys", "busIn", R"("bus":{"const":"keys"})") : "");
         const std::string audioIn =
-            isInstrument ? "" : R"({"id":"main","direction":"in","kind":"audio","channels":2,"main":true},)";
+            isInstrument || isMidi ? "" : R"({"id":"main","direction":"in","kind":"audio","channels":2,"main":true},)";
+        const std::string out = isMidi ? R"({"id":"keys","direction":"out","kind":"midi","main":false})"
+                                       : R"({"id":"main","direction":"out","kind":"audio","channels":2,"main":true})";
         const std::string keys = takesMidi ? R"(,{"id":"keys","direction":"in","kind":"midi","main":false})" : "";
         return R"({"irVersion":")" + version + R"(","plugin":{"id":"com.vendor.myfilter","name":"My Filter",
-            "vendor":"Vendor","version":"1.0.0","kind":")" + (isInstrument ? "instrument" : "effect") + R"(","sdkVersion":"1.0.0","formats":{
+            "vendor":"Vendor","version":"1.0.0","kind":")" + (isInstrument ? "instrument" : isMidi ? "midi" : "effect") + R"(","sdkVersion":"1.0.0","formats":{
             "clap":{"id":"com.vendor.myfilter"},"vst3":{"classId":"7B289353544C56E9BFDF9C160A2BDA5A"},
-            "au":{"type":")" + (isInstrument ? "aumu" : hasKeys ? "aumf" : "aufx") + R"(","subtype":"Mfl1","manufacturer":"Vndr"}},
+            "au":{"type":")" + (isInstrument ? "aumu" : isMidi ? "aumi" : hasKeys ? "aumf" : "aufx") + R"(","subtype":"Mfl1","manufacturer":"Vndr"}},
             "ui":{"width":640,"height":400,"resizable":true,"aspectRatio":null}},
             "buses":[)" + audioIn + R"(
-            {"id":"main","direction":"out","kind":"audio","channels":2,"main":true})" + keys + R"(],
+            )" + out + keys + R"(],
             "parameters":[)" + parameters + R"(],"graph":{"nodes":[)" + busNodes + (nodes.empty() ? "" : ",") + nodes +
                R"(],"edges":[)" + edges + R"(],"resources":[)" + resources + R"(]},"subgraphs":[)" + subgraphs +
                R"(],"streams":[)" + streams + R"(],"migrations":[)" + migrations + "]}";

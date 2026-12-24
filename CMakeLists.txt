@@ -36,6 +36,8 @@ add_library(react2ap_engine STATIC
   src/blocks/registry.cpp
   src/blocks/allpass/allpass.cpp
   src/blocks/analyzer/analyzer.cpp
+  src/blocks/arpeggiator/arpeggiator.cpp
+  src/blocks/chord/chord.cpp
   src/blocks/chorus/chorus.cpp
   src/blocks/comb/comb.cpp
   src/blocks/bitcrusher/bitcrusher.cpp
@@ -66,6 +68,7 @@ add_library(react2ap_engine STATIC
   src/blocks/midiSource/midiSource.cpp
   src/blocks/mix/mix.cpp
   src/blocks/noise/noise.cpp
+  src/blocks/noteFilter/noteFilter.cpp
   src/blocks/oscillator/oscillator.cpp
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp
@@ -77,12 +80,15 @@ add_library(react2ap_engine STATIC
   src/blocks/rotary/rotary.cpp
   src/blocks/sampler/sampler.cpp
   src/blocks/saturator/saturator.cpp
+  src/blocks/scaleQuantize/scaleQuantize.cpp
   src/blocks/scope/scope.cpp
   src/blocks/select/select.cpp
   src/blocks/stepSequencer/stepSequencer.cpp
   src/blocks/stereo/stereo.cpp
   src/blocks/transient/transient.cpp
+  src/blocks/transpose/transpose.cpp
   src/blocks/tremolo/tremolo.cpp
+  src/blocks/velocityCurve/velocityCurve.cpp
   src/blocks/vibrato/vibrato.cpp
   src/blocks/voice/voice.cpp
   src/blocks/voices/voices.cpp
