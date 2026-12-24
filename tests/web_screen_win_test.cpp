@@ -77,6 +77,21 @@ HWND findDialog() {
     return found;
 }
 
+// The windows of this process, to tell why a dialog was not found.
+std::string listWindows() {
+    std::string list;
+    EnumWindows([](HWND window, LPARAM result) -> BOOL {
+        DWORD process = 0;
+        char name[64]{};
+        GetWindowThreadProcessId(window, &process);
+        GetClassNameA(window, name, 64);
+        if (process == GetCurrentProcessId())
+            *reinterpret_cast<std::string*>(result) += std::string(name) + (IsWindowVisible(window) ? " (visible), " : ", ");
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&list));
+    return list;
+}
+
 }  // namespace
 
 TEST_CASE("the plugin's window shows its page on Windows") {
@@ -139,15 +154,21 @@ TEST_CASE("the plugin opens and closes the file dialog of Windows") {
     };
     say(R"({"v":1,"t":"ready","protocol":"1.0","sdk":"1.0.0"})");
 
+    const auto seen = [&] {
+        std::string text = "windows: " + listWindows() + "answers:";
+        for (const auto& answer : answers) text += " " + answer.substr(0, 200);
+        return text;
+    };
+
     choose(1);
-    REQUIRE(runUntil([] { return findDialog() != nullptr; }));
+    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }), seen());
     PostMessageW(findDialog(), WM_COMMAND, IDCANCEL, 0);
     CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }));
     CHECK(runUntil([] { return findDialog() == nullptr; }));
 
     // Closing the window closes the dialog, and nobody gets an answer.
     choose(2);
-    REQUIRE(runUntil([] { return findDialog() != nullptr; }));
+    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }), seen());
     window.gui->destroy(host.plugin);
     CHECK(runUntil([] { return findDialog() == nullptr; }));
     CHECK(!has(R"("req":2)"));
