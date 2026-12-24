@@ -62,6 +62,7 @@ std::unique_ptr<Block> makeSaturator(const Settings& settings);
 std::unique_ptr<Block> makeScaleQuantize(const Settings& settings);
 std::unique_ptr<Block> makeScope(const Settings& settings);
 std::unique_ptr<Block> makeSelect(const Settings& settings);
+std::unique_ptr<Block> makeSpectral(const Settings& settings);
 std::unique_ptr<Block> makeStepSequencer(const Settings& settings);
 std::unique_ptr<Block> makeStereo(const Settings& settings);
 std::unique_ptr<Block> makeTransient(const Settings& settings);

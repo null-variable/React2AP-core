@@ -303,6 +303,7 @@ ProcessArgs NodeGraph::argsFor(const RuntimeNode& n, int frames) const {
             .frames = frames,
             .phase = phase,
             .start = chunkStart,
+            .position = timeline.position * factor + chunkStart,
             .offline = timeline.offline,
             .beat = beat,
             .beatsPerSample = beatsPerSample,

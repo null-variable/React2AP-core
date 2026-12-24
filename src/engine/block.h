@@ -163,6 +163,7 @@ struct ProcessArgs {
     int frames = 0;
     int phase = 0;  // Samples since the last grid point.
     int start = 0;  // Samples since the start of the engine's chunk. Above 0 only inside subgraphs.
+    int64_t position = 0;  // Samples since activation at the first sample, also counting calls that were skipped.
     bool offline = false;  // Rendering, not playing: waiting for background work is fine.
     std::optional<double> beat = std::nullopt;  // The song position at the first sample. Empty while the host is stopped.
     double beatsPerSample = 0;

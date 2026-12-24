@@ -58,6 +58,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"scaleQuantize", makeScaleQuantize},
         {"scope", makeScope},
         {"select", makeSelect},
+        {"spectral", makeSpectral},
         {"stepSequencer", makeStepSequencer},
         {"stereo", makeStereo},
         {"transient", makeTransient},

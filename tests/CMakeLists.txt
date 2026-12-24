@@ -41,6 +41,7 @@ add_executable(react2ap_tests
   runner_test.cpp
   screen_test.cpp
   session_test.cpp
+  spectral_test.cpp
   state_test.cpp
   versions_test.cpp
   vocoder_test.cpp

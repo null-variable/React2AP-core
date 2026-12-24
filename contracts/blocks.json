@@ -984,6 +984,20 @@
       "tail": "settings",
       "channels": "stereo"
     },
+    "spectral": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "fftSize": { "kind": "choice", "options": ["1024", "2048", "4096", "8192"], "default": "2048", "accepts": ["const", "param"], "latency": true },
+        "threshold": { "kind": "float", "unit": "dB", "min": -120, "max": 0, "default": -120, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "reduction": { "kind": "float", "unit": "dB", "min": 0, "max": 120, "default": 60, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "blur": { "kind": "float", "unit": "ms", "min": 0, "max": 5000, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "freeze": { "kind": "bool", "default": false, "accepts": ["const", "param"] }
+      },
+      "latency": "settings",
+      "tail": "settings",
+      "channels": "same"
+    },
     "oscillator": {
       "versions": [1],
       "ports": { "midiIn": "midi", "out": "audio" },

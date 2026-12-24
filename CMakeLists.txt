@@ -85,6 +85,7 @@ add_library(react2ap_engine STATIC
   src/blocks/scaleQuantize/scaleQuantize.cpp
   src/blocks/scope/scope.cpp
   src/blocks/select/select.cpp
+  src/blocks/spectral/spectral.cpp
   src/blocks/stepSequencer/stepSequencer.cpp
   src/blocks/stereo/stereo.cpp
   src/blocks/transient/transient.cpp

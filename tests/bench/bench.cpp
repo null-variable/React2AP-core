@@ -173,6 +173,7 @@ int main() {
         {"gain, by a correlation", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "correlation"), true},
         {"gain, by a pitchDetect", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.3, "", "", node("l", "pitchDetect"), true},
         {"vocoder, 16 bands", "vocoder", "", 0.5},
+        {"spectral, 2048", "spectral", R"("threshold":{"const":-60},"blur":{"const":200})", 0.5},
         {"granular, 16 grains", "granular", R"("density":{"const":200},"pitch":{"const":7})", 0.5},
         {"oscillator, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
          subgraph("body", node("o", "oscillator"), edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),

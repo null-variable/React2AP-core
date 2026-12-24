@@ -572,6 +572,11 @@ std::vector<BlockSpec> makeCatalog() {
                number("reverse", "%", 0, 100, 0, CPM), choice("shape", {"hann", "triangle", "flat"}, "hann"),
                toggle("freeze", false), integer("seed", "", 0, 65535, 0, C)},
               TailKind::settings, ChannelRule::stereo),
+        block("spectral",
+              {changesLatency(choice("fftSize", {"1024", "2048", "4096", "8192"}, "2048")),
+               number("threshold", "dB", -120, 0, -120, CPM), number("reduction", "dB", 0, 120, 60, CPM),
+               number("blur", "ms", 0, 5000, 0, CPM), toggle("freeze", false)},
+              TailKind::settings),
 
         // I. Sound sources
         tableSource("oscillator", {choice("shape", {"sine", "triangle", "saw", "square"}, "saw"),
