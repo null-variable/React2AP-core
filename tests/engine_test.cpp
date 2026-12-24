@@ -28,10 +28,24 @@ using namespace react2ap::test;
 namespace {
 void* allocate(std::size_t size, std::size_t alignment) {
     if (countAllocations) ++allocations;
+    alignment = std::max(alignment, sizeof(void*));
+    size = std::max<std::size_t>(size, 1);
+#if defined(_WIN32)
+    void* pointer = _aligned_malloc(size, alignment);
+    if (!pointer) throw std::bad_alloc();
+#else
     void* pointer = nullptr;
-    if (posix_memalign(&pointer, std::max(alignment, sizeof(void*)), std::max<std::size_t>(size, 1)) != 0)
-        throw std::bad_alloc();
+    if (posix_memalign(&pointer, alignment, size) != 0) throw std::bad_alloc();
+#endif
     return pointer;
+}
+
+void release(void* pointer) {
+#if defined(_WIN32)
+    _aligned_free(pointer);
+#else
+    std::free(pointer);
+#endif
 }
 }  // namespace
 
@@ -47,10 +61,10 @@ void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
         return nullptr;
     }
 }
-void operator delete(void* pointer) noexcept { std::free(pointer); }
-void operator delete(void* pointer, std::size_t) noexcept { std::free(pointer); }
-void operator delete(void* pointer, std::align_val_t) noexcept { std::free(pointer); }
-void operator delete(void* pointer, std::size_t, std::align_val_t) noexcept { std::free(pointer); }
+void operator delete(void* pointer) noexcept { release(pointer); }
+void operator delete(void* pointer, std::size_t) noexcept { release(pointer); }
+void operator delete(void* pointer, std::align_val_t) noexcept { release(pointer); }
+void operator delete(void* pointer, std::size_t, std::align_val_t) noexcept { release(pointer); }
 
 namespace {
 

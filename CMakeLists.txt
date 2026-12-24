@@ -17,6 +17,9 @@ if(APPLE)
 endif()
 if(WIN32)
   add_compile_definitions(NOMINMAX)  # The macros min and max of windows.h break std::min and std::max.
+  # Inside every binary, so that plugins do not need the Visual C++ redistributable.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)  # For dependencies that ask for an older CMake.
 endif()
 
 # For the dependencies too: the linker keeps one copy of each template function, and AddressSanitizer

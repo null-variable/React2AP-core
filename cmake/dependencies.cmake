@@ -131,4 +131,6 @@ if(REACT2AP_BUILD_TESTS)
   )
   add_library(react2ap_doctest INTERFACE)
   target_include_directories(react2ap_doctest SYSTEM INTERFACE ${doctest_SOURCE_DIR})
+  # Otherwise it only declares std::ostream, which is not enough for MSVC to print a shared_ptr.
+  target_compile_definitions(react2ap_doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
 endif()
