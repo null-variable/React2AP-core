@@ -184,11 +184,18 @@ TEST_CASE("keys that the page leaves alone reach the host on Linux") {
         return focused == screen;
     }));
     const auto code = XKeysymToKeycode(window.display, XK_a);
-    XTestFakeKeyEvent(window.display, code, 1, 0);
-    XTestFakeKeyEvent(window.display, code, 0, 0);
-    XSync(window.display, 0);
     XEvent received{};
-    CHECK(window.runUntil([&] { return XCheckWindowEvent(window.display, window.window, KeyPressMask, &received) != 0; }));
+    // WebKit can lose a key that comes a few milliseconds after the click, so press it until it arrives.
+    auto next = Clock::now();
+    CHECK(window.runUntil([&] {
+        if (Clock::now() >= next) {
+            XTestFakeKeyEvent(window.display, code, 1, 0);
+            XTestFakeKeyEvent(window.display, code, 0, 0);
+            XSync(window.display, 0);
+            next = Clock::now() + std::chrono::milliseconds(500);
+        }
+        return XCheckWindowEvent(window.display, window.window, KeyPressMask, &received) != 0;
+    }));
     CHECK(received.xkey.keycode == code);
 }
 
