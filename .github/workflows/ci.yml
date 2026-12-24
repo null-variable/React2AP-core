@@ -52,6 +52,10 @@ jobs:
   fuzz:
     runs-on: macos-15
     timeout-minutes: 60
+    # The linker of the default Xcode 16.4 refuses these object files with "invalid r_symbolnum".
+    # LLVM's own linker is no way out: exceptions are not caught in what it links.
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: brew install ninja llvm
