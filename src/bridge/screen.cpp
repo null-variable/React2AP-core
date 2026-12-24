@@ -52,7 +52,7 @@ std::string mimeTypeOf(const fs::path& file) {
     }};
     const auto extension = file.extension().u8string();
     const auto name = toLower({reinterpret_cast<const char*>(extension.data()), extension.size()});
-    const auto* found = std::find_if(types.begin(), types.end(), [&](const auto& type) { return type.first == name; });
+    const auto found = std::find_if(types.begin(), types.end(), [&](const auto& type) { return type.first == name; });
     return std::string(found == types.end() ? "application/octet-stream" : found->second);
 }
 

@@ -89,7 +89,7 @@ void forEachMember(const ValueView& root, const char* name, Use&& use) {
     }
 }
 
-void apply(const RenameRule& rule, Values& values) {
+void migrate(const RenameRule& rule, Values& values) {
     Values renamed;  // Taken out first, so that two ids can trade places.
     for (const auto& [from, to] : rule.ids)
         if (const auto found = values.find(from); found != values.end()) {
@@ -99,7 +99,7 @@ void apply(const RenameRule& rule, Values& values) {
     for (auto& [id, value] : renamed) values.insert_or_assign(id, std::move(value));
 }
 
-void apply(const MapRule& rule, Values& values) {
+void migrate(const MapRule& rule, Values& values) {
     for (const auto& [id, ranges] : rule.ids) {
         const auto found = values.find(id);
         if (found == values.end() || !std::holds_alternative<double>(found->second)) continue;
@@ -110,11 +110,11 @@ void apply(const MapRule& rule, Values& values) {
     }
 }
 
-void apply(const RemoveRule& rule, Values& values) {
+void migrate(const RemoveRule& rule, Values& values) {
     for (const auto& id : rule.ids) values.erase(id);
 }
 
-void apply(const SetRule& rule, Values& values) {
+void migrate(const SetRule& rule, Values& values) {
     for (const auto& [id, value] : rule.values) values.emplace(id, value);
 }
 
@@ -269,7 +269,7 @@ std::optional<PluginState> readState(const Graph& graph, std::span<const std::by
     });
     for (const auto& migration : graph.migrations)
         if (versionNumbers(version) < versionNumbers(migration.before))
-            std::visit([&](const auto& rule) { apply(rule, values); }, migration.rule);
+            std::visit([&](const auto& rule) { migrate(rule, values); }, migration.rule);
 
     PluginState state;
     for (const auto& parameter : graph.parameters) state.parameters.push_back(valueFor(parameter, values));

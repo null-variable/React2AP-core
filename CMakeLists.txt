@@ -15,6 +15,9 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
   enable_language(OBJC OBJCXX)  # clap-wrapper
 endif()
+if(WIN32)
+  add_compile_definitions(NOMINMAX)  # The macros min and max of windows.h break std::min and std::max.
+endif()
 
 # For the dependencies too: the linker keeps one copy of each template function, and AddressSanitizer
 # reports overflows that are not there when that copy comes from code built without it.

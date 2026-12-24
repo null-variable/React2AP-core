@@ -13,6 +13,7 @@ if(APPLE)
   target_link_libraries(react2ap_vst3_hosting PUBLIC "-framework Cocoa")
 elseif(WIN32)
   target_sources(react2ap_vst3_hosting PRIVATE ${vst3_hosting}/module_win32.cpp)
+  target_compile_options(react2ap_vst3_hosting PRIVATE /Zc:__cplusplus)  # The SDK looks for C++20 with it.
 else()
   target_sources(react2ap_vst3_hosting PRIVATE ${vst3_hosting}/module_linux.cpp)
 endif()
