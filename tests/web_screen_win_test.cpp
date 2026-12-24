@@ -77,6 +77,25 @@ HWND findDialog() {
     return found;
 }
 
+// The title of a window and the classes and texts of what is in it.
+std::string describe(HWND window) {
+    std::string list;
+    const auto add = [](HWND part, LPARAM result) -> BOOL {
+        char name[64]{}, text[200]{};
+        GetClassNameA(part, name, 64);
+        wchar_t wide[200]{};
+        InternalGetWindowText(part, wide, 200);
+        WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, 199, nullptr, nullptr);
+        auto& out = *reinterpret_cast<std::string*>(result);
+        if (out.size() < 1500) out += std::string(name) + "='" + text + "'" + (IsWindowEnabled(part) ? " " : "(disabled) ");
+        return TRUE;
+    };
+    if (!window) return list;
+    add(window, reinterpret_cast<LPARAM>(&list));
+    EnumChildWindows(window, add, reinterpret_cast<LPARAM>(&list));
+    return list;
+}
+
 // The windows of this process, to tell why a dialog was not found.
 std::string listWindows() {
     std::string list;
@@ -166,24 +185,25 @@ TEST_CASE("the plugin opens and closes the file dialog of Windows") {
         const HWND dialog = findDialog();
         DWORD_PTR result = 0;
         const bool answers = dialog && SendMessageTimeoutW(dialog, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &result) != 0;
-        MESSAGE(step << " after " << GetTickCount64() - begin << " ms, dialog " << (dialog ? "open" : "closed")
-                     << (answers ? ", answers" : ", no answer"));
+        const std::string text = step + " after " + std::to_string(GetTickCount64() - begin) + " ms, dialog " +
+                                 (dialog ? "open" : "closed") + (answers ? ", answers: " : ", no answer: ") + describe(dialog);
+        MESSAGE(text);
     };
 
     choose(1);
-    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 120), seen());
+    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 20), seen());
     log("shown");
     PostMessageW(findDialog(), WM_COMMAND, IDCANCEL, 0);
-    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }, 120));
+    CHECK(runUntil([&] { return has(R"("req":1,"value":null)"); }, 20));
     log("cancelled");
     CHECK(runUntil([] { return findDialog() == nullptr; }));
 
     // Closing the window closes the dialog, and nobody gets an answer.
     choose(2);
-    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 120), seen());
+    REQUIRE_MESSAGE(runUntil([] { return findDialog() != nullptr; }, 20), seen());
     log("shown again");
     window.gui->destroy(host.plugin);
-    CHECK(runUntil([] { return findDialog() == nullptr; }, 120));
+    CHECK(runUntil([] { return findDialog() == nullptr; }, 20));
     log("closed");
     CHECK(!has(R"("req":2)"));
 }
