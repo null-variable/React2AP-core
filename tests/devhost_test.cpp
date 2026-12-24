@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "apps/devhost/folder_watch.h"
 #include "apps/devhost/host.h"
+#include "apps/devhost/piano.h"
 #include "clap_host.h"
 #include "doctest/doctest.h"
 #include "formats/clap_plugin.h"
@@ -181,4 +183,52 @@ TEST_CASE("the development host plays MIDI") {
     s.screen().update(s.host.plugin(), 1);
     CAPTURE(s.received);
     CHECK(s.received.find("61") != std::string::npos);
+}
+
+TEST_CASE("the keys of the computer play notes") {
+    Piano::Codes codes{};
+    for (size_t i = 0; i < codes.size(); ++i) codes[i] = 100 + static_cast<int>(i);
+    std::vector<MidiBytes> played;
+    Piano piano(codes, [&](const MidiBytes& message) { played.push_back(message); });
+    constexpr int c = 100, e = 104, highE = 116, down = 117, up = 118;
+
+    CHECK(!piano.press(99));
+    CHECK(!piano.release(c));
+    CHECK(piano.press(c));
+    CHECK(piano.press(c));  // Repeats.
+    CHECK(played == std::vector<MidiBytes>{{0x90, 60, 100}});
+    // The note ends that has begun, also in another octave.
+    CHECK(piano.press(up));
+    CHECK(piano.press(e));
+    CHECK(piano.release(c));
+    CHECK(played.back() == MidiBytes{0x80, 60, 0});
+    piano.releaseAll();
+    CHECK(played.back() == MidiBytes{0x80, 76, 0});
+    CHECK(!piano.release(e));
+
+    for (int i = 0; i < 20; ++i) piano.press(down);
+    piano.press(c);
+    CHECK(played.back() == MidiBytes{0x90, 0, 100});
+    for (int i = 0; i < 20; ++i) piano.press(up);
+    piano.press(highE);
+    CHECK(played.back() == MidiBytes{0x90, 124, 100});
+}
+
+TEST_CASE("the development host waits until files are written") {
+    const auto folder = fs::temp_directory_path() / "react2ap-watch";
+    fs::create_directories(folder / "ui");
+    const auto write = [&](const char* name, const std::string& text) { std::ofstream(folder / name, std::ios::binary) << text; };
+    write("graph.json", "1");
+    FolderWatch watch(folder);
+    CHECK(!watch.hasChanged());
+    write("graph.json", "12");
+    CHECK(!watch.hasChanged());
+    write("ui/app.js", "1");
+    CHECK(!watch.hasChanged());  // Still being written.
+    CHECK(watch.hasChanged());
+    CHECK(!watch.hasChanged());
+    fs::remove(folder / "ui" / "app.js");
+    CHECK(!watch.hasChanged());
+    CHECK(watch.hasChanged());
+    fs::remove_all(folder);
 }

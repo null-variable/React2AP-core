@@ -4,18 +4,18 @@
 #import <AppKit/AppKit.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
-#include <map>
 #include <memory>
-#include <optional>
 #include <string>
 
 #include "audio.h"
 #include "engine/json.h"
+#include "folder_watch.h"
 #include "host.h"
+#include "piano.h"
 #include "platform/file_dialog.h"
 
 using namespace react2ap;
@@ -26,29 +26,7 @@ namespace {
 constexpr CGFloat barHeight = 40, smallestWidth = 560;
 constexpr double pollSeconds = 0.1;
 
-// Differs after any file in the folder has changed.
-std::string fingerprint(const fs::path& folder) {
-    std::map<std::string, std::string> files;
-    std::error_code error;
-    for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
-        std::error_code gone;
-        if (!it->is_regular_file(gone)) continue;
-        const auto written = static_cast<int64_t>(it->last_write_time(gone).time_since_epoch().count());
-        files[it->path().string()] = std::to_string(written) + "/" +
-                                     std::to_string(it->file_size(gone));
-    }
-    std::string result;
-    for (const auto& [name, state] : files) result += name + "\n" + state + "\n";
-    return result;
-}
-
-// The keys of a piano, from C on, by their place on the keyboard: A W S E D F T G Y H U J K O L P ;
-std::optional<int> semitoneOf(unsigned short keyCode) {
-    constexpr std::array<unsigned short, 17> keys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 31, 37, 35, 41};
-    const auto found = std::find(keys.begin(), keys.end(), keyCode);
-    if (found == keys.end()) return {};
-    return static_cast<int>(found - keys.begin());
-}
+constexpr Piano::Codes pianoKeys{0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 31, 37, 35, 41, 6, 7};
 
 }  // namespace
 
@@ -64,12 +42,10 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
     const clap_plugin_gui_t* gui;  // Null while no screen is shown.
     ScreenSize declared, shown;
     BOOL isFitting;
-    std::string loadedFiles, seenFiles;
+    std::unique_ptr<FolderWatch> watch;
+    std::unique_ptr<Piano> piano;
     NSString* audioProblem;
     NSString* loadProblem;
-
-    std::map<unsigned short, uint8_t> held;  // Notes by the key that plays them.
-    int octave;
 
     NSWindow* window;
     NSView* area;  // Holds the plugin's screen.
@@ -85,13 +61,13 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
 - (instancetype)initWithBundle:(const fs::path&)bundle {
     self = [super init];
     folder = bundle / "Contents" / "Resources";
-    octave = 5;
     __weak DevWindow* weakSelf = self;
     host = std::make_unique<DevHost>([weakSelf](ScreenSize size) {
         [weakSelf fitTo:size];
         return true;
     });
     audio = std::make_unique<AudioDevice>(*host);
+    piano = std::make_unique<Piano>(pianoKeys, [device = audio.get()](const MidiBytes& message) { device->play(message); });
     return self;
 }
 
@@ -99,7 +75,7 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
     [self makeMenu];
     [self makeWindow];
     [self openAudio];
-    loadedFiles = seenFiles = fingerprint(folder);
+    watch = std::make_unique<FolderWatch>(folder);
     [self load];
     [window center];
     [window makeKeyAndOrderFront:nil];
@@ -122,6 +98,7 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
     dialog.reset();
+    piano.reset();
     audio.reset();
     gui = nullptr;
     host.reset();
@@ -134,13 +111,7 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
 - (void)poll {
     if (!host) return;
     if (audio->hasChanged()) [self openAudio];
-    // Loads once nothing has changed since the last time, so not while the files are being written.
-    const auto files = fingerprint(folder);
-    if (files == seenFiles && files != loadedFiles) {
-        loadedFiles = files;
-        [self load];
-    }
-    seenFiles = files;
+    if (watch->hasChanged()) [self load];
 }
 
 // ---- Plugin
@@ -156,7 +127,7 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
     // The window of the plugin before went with it.
     gui = nullptr;
     loadProblem = nil;
-    held.clear();
+    piano->releaseAll();
     const auto& info = host->info();
     window.title = @(info.name.c_str());
     keyboard.enabled = host->takesMidi();
@@ -233,7 +204,7 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
 }
 
 - (void)windowDidResignKey:(NSNotification*)notification {
-    [self releaseKeys];
+    if (piano) piano->releaseAll();
 }
 
 - (void)makeWindow {
@@ -353,42 +324,18 @@ std::optional<int> semitoneOf(unsigned short keyCode) {
 }
 
 - (void)toggleKeyboard:(id)sender {
-    [self releaseKeys];
+    if (piano) piano->releaseAll();
     [window makeFirstResponder:nil];  // Ends editing the tempo, which would take the keys.
 }
 
 // True when the key belongs to the piano.
 - (BOOL)playKey:(NSEvent*)event {
-    const auto key = event.keyCode;
-    if (event.type == NSEventTypeKeyUp) {
-        const auto found = held.find(key);
-        if (found == held.end()) return NO;
-        audio->play({0x80, found->second, 0});
-        held.erase(found);
-        return YES;
-    }
+    if (event.type == NSEventTypeKeyUp) return piano->release(event.keyCode);
     constexpr auto shortcuts = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
     if (event.window != window || !keyboard.enabled || keyboard.state != NSControlStateValueOn || (event.modifierFlags & shortcuts) ||
         [window.firstResponder isKindOfClass:NSTextView.class])
         return NO;
-    constexpr unsigned short z = 6, x = 7;
-    if (key == z || key == x) {
-        octave = std::clamp(octave + (key == z ? -1 : 1), 0, 9);
-        return YES;
-    }
-    const auto semitone = semitoneOf(key);
-    if (!semitone) return NO;
-    const int note = octave * 12 + *semitone;
-    if (event.isARepeat || note > 127 || held.contains(key)) return YES;
-    held[key] = static_cast<uint8_t>(note);
-    audio->play({0x90, static_cast<uint8_t>(note), 100});
-    return YES;
-}
-
-- (void)releaseKeys {
-    if (audio)
-        for (const auto& [key, note] : held) audio->play({0x80, note, 0});
-    held.clear();
+    return piano->press(event.keyCode);
 }
 
 @end

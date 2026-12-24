@@ -245,17 +245,23 @@ add_executable(react2ap_runner apps/runner/main.cpp)
 target_link_libraries(react2ap_runner PRIVATE react2ap_rendering)
 
 # Runs a plugin in a window of its own, for `react2ap dev`.
-add_library(react2ap_hosting STATIC apps/devhost/host.cpp)
+add_library(react2ap_hosting STATIC apps/devhost/folder_watch.cpp apps/devhost/host.cpp apps/devhost/piano.cpp)
 target_link_libraries(react2ap_hosting PUBLIC react2ap_plugin)
 if(APPLE)
-  add_executable(react2ap_devhost apps/devhost/audio.cpp apps/devhost/main.mm)
-  set_source_files_properties(apps/devhost/main.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  add_executable(react2ap_devhost
+    apps/devhost/audio.cpp apps/devhost/default_device_mac.cpp apps/devhost/main_mac.mm)
+  set_source_files_properties(apps/devhost/main_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   target_link_libraries(react2ap_devhost PRIVATE react2ap_hosting
     "-framework CoreAudio" "-framework CoreFoundation" "-framework CoreMIDI")
   # The program is a single file, so the reason for using the microphone has to be inside it.
   set(devhost_info ${PROJECT_SOURCE_DIR}/apps/devhost/Info.plist)
   target_link_options(react2ap_devhost PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${devhost_info}")
   set_target_properties(react2ap_devhost PROPERTIES LINK_DEPENDS ${devhost_info})
+elseif(WIN32)
+  add_executable(react2ap_devhost
+    apps/devhost/audio.cpp apps/devhost/default_device_win.cpp apps/devhost/main_win.cpp)
+  target_compile_definitions(react2ap_devhost PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(react2ap_devhost PRIVATE react2ap_hosting comctl32 winmm)
 endif()
 
 # contracts/blocks.json and contracts/versions.json are generated from the C++ code. Run the

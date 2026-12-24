@@ -1,7 +1,6 @@
 // The system's default audio devices and all MIDI inputs, playing a DevHost. Main thread only.
 #pragma once
 
-#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -27,7 +26,7 @@ private:
 
     DevHost& host;
     std::unique_ptr<Player> player;
-    uint32_t output = 0, input = 0;  // The devices at the last open(). 0 for none.
+    std::string output, input;  // The devices at the last open(). Empty for none.
 };
 
 }  // namespace react2ap

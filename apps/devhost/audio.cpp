@@ -1,31 +1,18 @@
 #include "audio.h"
 
-#include <CoreAudio/CoreAudio.h>
-
 #include <algorithm>
 #include <array>
-#include <cmath>
 
 #include "choc/audio/io/choc_RtAudioPlayer.h"
+#include "default_device.h"
 
 namespace react2ap {
 namespace {
 
-template <typename T>
-T readProperty(AudioObjectID object, AudioObjectPropertySelector selector) {
-    const AudioObjectPropertyAddress address{selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-    T value{};
-    UInt32 size = sizeof value;
-    return AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value) == noErr ? value : T{};
-}
-
-uint32_t defaultOutput() { return readProperty<AudioObjectID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice); }
-uint32_t defaultInput() { return readProperty<AudioObjectID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultInputDevice); }
-
-choc::audio::io::AudioDeviceOptions optionsFor(uint32_t output, bool withInput) {
+choc::audio::io::AudioDeviceOptions optionsFor(bool withInput) {
     choc::audio::io::AudioDeviceOptions options;
     // The rate the device has. Otherwise the player would change it for the whole system.
-    options.sampleRate = static_cast<uint32_t>(std::lround(readProperty<Float64>(output, kAudioDevicePropertyNominalSampleRate)));
+    options.sampleRate = defaultOutputRate();
     options.inputChannelCount = withInput ? 2 : 0;
     options.shouldOpenMIDIOutput = [](const std::string&) { return false; };
     options.midiClientName = "React2AP";
@@ -71,17 +58,17 @@ AudioDevice::~AudioDevice() = default;
 
 std::string AudioDevice::open(bool withInput) {
     player.reset();
-    output = defaultOutput();
-    input = withInput ? defaultInput() : 0;
-    if (output == 0) return "There is no audio output device";
-    if (withInput && input == 0) return "There is no audio input device";
-    player = std::make_unique<Player>(host, optionsFor(output, withInput));
+    output = defaultDevice(false);
+    input = withInput ? defaultDevice(true) : "";
+    if (output.empty()) return "There is no audio output device";
+    if (withInput && input.empty()) return "There is no audio input device";
+    player = std::make_unique<Player>(host, optionsFor(withInput));
     auto problem = player->device.getLastError();
     if (!problem.empty()) player.reset();
     return problem;
 }
 
-bool AudioDevice::hasChanged() const { return output != defaultOutput() || (input != 0 && input != defaultInput()); }
+bool AudioDevice::hasChanged() const { return output != defaultDevice(false) || (!input.empty() && input != defaultDevice(true)); }
 
 void AudioDevice::play(const MidiBytes& message) {
     if (player) player->device.addMIDIEvent("keyboard", message.data(), static_cast<uint32_t>(message.size()));
