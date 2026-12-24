@@ -24,17 +24,20 @@ function(read_header out file start end)
   set(${out} "${text}" PARENT_SCOPE)
 endfunction()
 
-foreach(entry
+set(licences
     "choc|${choc_SOURCE_DIR}/LICENSE.md"
     "CLAP|${clap_SOURCE_DIR}/LICENSE"
     "clap-wrapper|${clap_wrapper_SOURCE_DIR}/LICENSE"
     "VST 3 SDK|${vst3sdk_SOURCE_DIR}/LICENSE.txt"
-    "AudioUnitSDK|${AudioUnitSDK_SOURCE_DIR}/LICENSE.txt"
     "PFFFT|${pffft_SOURCE_DIR}/LICENSE.txt"
     "dr_libs|${dr_libs_SOURCE_DIR}/LICENSE"
     "r8brain-free-src|${r8brain_SOURCE_DIR}/LICENSE"
     "Signalsmith Stretch|${signalsmith_stretch_SOURCE_DIR}/LICENSE.txt"
     "Signalsmith Linear|${signalsmith_linear_SOURCE_DIR}/LICENSE.txt")
+if(APPLE)
+  list(APPEND licences "AudioUnitSDK|${AudioUnitSDK_SOURCE_DIR}/LICENSE.txt")
+endif()
+foreach(entry IN LISTS licences)
   string(REPLACE "|" ";" entry "${entry}")
   list(GET entry 0 name)
   list(GET entry 1 file)
@@ -50,21 +53,34 @@ read_header(text ${rtaudio}/RtAudio.h "Copyright (c)" "*/")
 add_notice("RtAudio, in choc" "${text}")
 read_header(text ${rtaudio}/RtMidi.h "Copyright (c)" "*/")
 add_notice("RtMidi, in choc" "${text}")
+if(WIN32)
+  read_header(text ${choc_SOURCE_DIR}/choc/gui/choc_WebView.h
+    "Microsoft WebView2Loader.dll redistributable file license:" ")\"")
+  add_notice("WebView2Loader, in choc" "${text}")
+endif()
 file(WRITE ${PROJECT_BINARY_DIR}/NOTICE "${notice}")
 
 set(package ${PROJECT_BINARY_DIR}/package)
+set(plugin_targets react2ap_clap react2ap_vst3)
+set(plugin_folders React2AP.vst3)
 set(plugin_copies)
-foreach(plugin React2AP.clap React2AP.vst3 React2AP.component React2AP.app)
+if(APPLE)
+  list(APPEND plugin_targets react2ap_auv2 react2ap_auv3_app)
+  list(APPEND plugin_folders React2AP.clap React2AP.component React2AP.app)
+else()  # A CLAP plugin is a single file here.
+  list(APPEND plugin_copies COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:react2ap_clap> ${package}/plugins)
+endif()
+foreach(plugin ${plugin_folders})
   list(APPEND plugin_copies
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_BINARY_DIR}/${plugin} ${package}/plugins/${plugin})
 endforeach()
 add_custom_target(engine-package
   COMMAND ${CMAKE_COMMAND} -E rm -rf ${package}
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${package}/bin
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${package}/bin ${package}/plugins
   COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:react2ap_runner> $<TARGET_FILE:react2ap_devhost> ${package}/bin
   ${plugin_copies}
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/contracts ${package}/contracts
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_BINARY_DIR}/NOTICE ${PROJECT_SOURCE_DIR}/LICENSE ${package}
-  DEPENDS react2ap_runner react2ap_devhost react2ap_clap react2ap_vst3 react2ap_auv2 react2ap_auv3_app
+  DEPENDS react2ap_runner react2ap_devhost ${plugin_targets}
   VERBATIM
 )

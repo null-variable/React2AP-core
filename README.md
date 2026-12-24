@@ -4,7 +4,7 @@ The C++ audio engine of React2AP (React to Audio Plugin), an SDK for building au
 TypeScript and React. The engine runs the audio graph that a plugin describes in `graph.json`.
 
 > Early development. The engine, its first blocks and the CLAP, VST3, AUv2 and AUv3 plugins exist.
-> The screen in a web view works on macOS only so far.
+> They run on macOS and Windows.
 
 ## Development
 
@@ -27,8 +27,8 @@ sanitizer) and `release`.
 
 ## The engine package
 
-The SDK installs the engine ready built. On macOS this makes the contents of that package in
-`build/package/package`, for Apple silicon and Intel, from macOS 13.3 on:
+The SDK installs the engine ready built. This makes the contents of that package in `build/package/package`: on macOS
+for Apple silicon and Intel, from macOS 13.3 on, and on Windows for x64:
 
 ```sh
 cmake --preset package
@@ -71,7 +71,7 @@ Exit codes: 0 done, 1 the graph or the job cannot be used, 2 wrong usage, 3 inte
 ## Running a plugin in a window
 
 `react2ap_devhost MyPlugin.clap` shows a plugin's screen in a window and plays it through the default audio
-output. macOS only so far. It runs the `graph.json` and the screen in the bundle on its own engine, and loads
+output. It runs the `graph.json` and the screen in the bundle on its own engine, and loads
 them again when they change. Parameters with the same name keep their values.
 
 The plugin gets silence, a sine, noise, a repeating audio file or the audio input. The bar above the screen

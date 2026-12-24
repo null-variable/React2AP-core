@@ -273,7 +273,7 @@ add_custom_target(update-contracts
   VERBATIM
 )
 
-if(APPLE)
+if(APPLE OR WIN32)
   include(cmake/package.cmake)
 endif()
 
