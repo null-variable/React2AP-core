@@ -189,6 +189,8 @@ int main() {
         {"pitchShift, mono", "pitchShift", R"("semitones":{"const":24},"mode":{"const":"mono"},"preserveFormants":{"const":true})", 0.5,
          "", "", "", false, 0, false, true},
         {"pitchShift, instant", "pitchShift", R"("semitones":{"const":12},"mode":{"const":"instant"})", 0.2},
+        {"formantShift, poly", "formantShift", R"("semitones":{"const":5},"mode":{"const":"poly"})", 1.5},
+        {"formantShift, mono", "formantShift", R"("semitones":{"const":5})", 0.5, "", "", "", false, 0, false, true},
         // The saw is an A, which the other reference puts 39 cents off.
         {"pitchCorrect", "pitchCorrect", R"("reference":{"const":450})", 0.6, "", "", "", false, 0, false, true},
         {"spectral, 2048", "spectral", R"("threshold":{"const":-60},"blur":{"const":200})", 0.5},
