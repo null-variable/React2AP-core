@@ -37,6 +37,7 @@ std::unique_ptr<Block> makeFormantFilter(const Settings& settings);
 std::unique_ptr<Block> makeFreqShift(const Settings& settings);
 std::unique_ptr<Block> makeGain(const Settings& settings);
 std::unique_ptr<Block> makeGate(const Settings& settings);
+std::unique_ptr<Block> makeGranular(const Settings& settings);
 std::unique_ptr<Block> makeLfo(const Settings& settings);
 std::unique_ptr<Block> makeLimiter(const Settings& settings);
 std::unique_ptr<Block> makeLoudness(const Settings& settings);

@@ -963,6 +963,27 @@
       "channels": "same",
       "modSource": "bipolar"
     },
+    "granular": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "size": { "kind": "float", "unit": "ms", "min": 5, "max": 500, "default": 80, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "density": { "kind": "float", "unit": "Hz", "min": 0.5, "max": 200, "default": 25, "scale": { "kind": "log" }, "accepts": ["const", "param", "beats", "mod"] },
+        "position": { "kind": "float", "unit": "ms", "min": 0, "max": 2000, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "beats", "mod"] },
+        "positionJitter": { "kind": "float", "unit": "ms", "min": 0, "max": 500, "default": 20, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "pitch": { "kind": "float", "unit": "semitones", "min": -24, "max": 24, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "pitchJitter": { "kind": "float", "unit": "semitones", "min": 0, "max": 12, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "timingJitter": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "spread": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 50, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "reverse": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "shape": { "kind": "choice", "options": ["hann", "triangle", "flat"], "default": "hann", "accepts": ["const", "param"] },
+        "freeze": { "kind": "bool", "default": false, "accepts": ["const", "param"] },
+        "seed": { "kind": "int", "unit": null, "min": 0, "max": 65535, "default": 0, "accepts": ["const"] }
+      },
+      "latency": "none",
+      "tail": "settings",
+      "channels": "stereo"
+    },
     "oscillator": {
       "versions": [1],
       "ports": { "midiIn": "midi", "out": "audio" },

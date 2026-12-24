@@ -33,6 +33,7 @@ std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settin
         {"freqShift", makeFreqShift},
         {"gain", makeGain},
         {"gate", makeGate},
+        {"granular", makeGranular},
         {"lfo", makeLfo},
         {"limiter", makeLimiter},
         {"loudness", makeLoudness},

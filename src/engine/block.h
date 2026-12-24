@@ -201,6 +201,8 @@ public:
     // How long the output stays above silence once the input is silent, latency not included. May be
     // infiniteTail.
     virtual int64_t tailSamples() const { return 0; }
+    // Whether a block with an endless tail holds sound that may come back after a silence of any length.
+    virtual bool holdsSound() const { return false; }
     // False while an input has no effect on the output. The engine then skips what feeds it.
     virtual bool usesInput(size_t /*port*/) const { return true; }
     // True while the answer of usesInput may change without a setting changing.

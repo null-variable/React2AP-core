@@ -350,6 +350,7 @@ bool NodeGraph::hasFaded(RuntimeNode& n) const {
     if (blockTail < n.lastTail) n.quietInput = 0;
     n.lastTail = blockTail;
     if (blockTail == infiniteTail) {
+        if (n.block->holdsSound()) return false;
         // A long delay inside a loop can hold sound while the output is silent.
         if (!n.subgraphs.empty() && !n.subgraphs[0]->isIdle()) return false;
         return static_cast<double>(std::min(n.quietInput, n.quietOutput)) >= endlessSilenceSeconds * sampleRate;

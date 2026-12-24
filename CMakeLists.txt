@@ -60,6 +60,7 @@ add_library(react2ap_engine STATIC
   src/blocks/freqShift/freqShift.cpp
   src/blocks/gain/gain.cpp
   src/blocks/gate/gate.cpp
+  src/blocks/granular/granular.cpp
   src/blocks/lfo/lfo.cpp
   src/blocks/limiter/limiter.cpp
   src/blocks/loudness/loudness.cpp

@@ -26,6 +26,7 @@ add_executable(react2ap_tests
   devhost_test.cpp
   engine_test.cpp
   filter_design_test.cpp
+  granular_test.cpp
   graph_test.cpp
   halfband_test.cpp
   handoff_test.cpp

@@ -345,6 +345,10 @@ TEST_CASE("the reported latency of every block is the measured one") {
             // Without repeats and other sounds that hide the first one.
             if (block->findSetting("mix") && block->name != "bitcrusher") values["mix"] = constantValue(block->name == "convolution" ? "100" : "0");
             if (block->name == "mix") values["amount"] = constantValue("0");  // Only the first input is connected.
+            if (block->name == "granular") {  // Grains that start without a delay and fade in fast.
+                values["positionJitter"] = constantValue("0");
+                values["shape"] = constantValue(quoted("flat"));
+            }
             CAPTURE(describe(values));
             const auto engine = engineOf(graphOf(*block, values, false), 48000, 512, true);
             const int latency = engine->latencySamples();

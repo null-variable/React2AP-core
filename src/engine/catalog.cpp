@@ -564,6 +564,14 @@ std::vector<BlockSpec> makeCatalog() {
                        {choice("source", {"pitch", "confidence"}, "pitch", C), choice("range", {"low", "mid", "high"}, "mid", C),
                         number("threshold", "%", 0, 100, 80, CP), number("glide", "ms", 0, 500, 10, CP)}),
                  ModSource::bipolar),
+        block("granular",
+              {logNumber("size", "ms", 5, 500, 80, CPBM), logNumber("density", "Hz", 0.5, 200, 25, CPBM),
+               number("position", "ms", 0, 2000, 0, CPBM), number("positionJitter", "ms", 0, 500, 20, CPM),
+               number("pitch", "semitones", -24, 24, 0, CPM), number("pitchJitter", "semitones", 0, 12, 0, CPM),
+               number("timingJitter", "%", 0, 100, 0, CPM), number("spread", "%", 0, 100, 50, CPM),
+               number("reverse", "%", 0, 100, 0, CPM), choice("shape", {"hann", "triangle", "flat"}, "hann"),
+               toggle("freeze", false), integer("seed", "", 0, 65535, 0, C)},
+              TailKind::settings, ChannelRule::stereo),
 
         // I. Sound sources
         tableSource("oscillator", {choice("shape", {"sine", "triangle", "saw", "square"}, "saw"),
