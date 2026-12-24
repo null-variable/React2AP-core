@@ -1,5 +1,5 @@
-// Conversions between levels and decibels that are fast enough for every sample. Both stay within
-// 0.01 dB.
+// Conversions between levels and decibels. toDecibels and fromDecibels are fast enough for every sample
+// and stay within 0.01 dB.
 #pragma once
 
 #include <algorithm>
@@ -28,6 +28,11 @@ inline float fromDecibels(float decibels) {
     const float y = (x - whole) * 0.693147181f;
     const float rest = 1 + y * (1 + y * (0.5f + y * (1.0f / 6 + y * (1.0f / 24 + y * (1.0f / 120)))));
     return rest * std::bit_cast<float>((static_cast<int32_t>(whole) + 127) << 23);
+}
+
+// Exact, for settings that reach silence at -120 dB.
+inline float toGain(double decibels) {
+    return decibels <= -120 ? 0.0f : static_cast<float>(std::pow(10.0, decibels / 20));
 }
 
 }  // namespace react2ap

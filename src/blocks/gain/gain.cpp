@@ -1,11 +1,8 @@
-#include <cmath>
-
 #include "blocks/registry.h"
+#include "dsp/decibels.h"
 
 namespace react2ap {
 namespace {
-
-float toGain(double db) { return db <= -120 ? 0.0f : static_cast<float>(std::pow(10.0, db / 20)); }
 
 class Gain final : public Block {
 public:

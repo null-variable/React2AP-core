@@ -66,7 +66,7 @@ std::vector<float> noise(size_t length) {
 double measure(const Entry& entry, const std::array<std::vector<float>, 2>& input) {
     Document d;
     d.nodes = node("n", entry.type, entry.settings) + (entry.sources.empty() ? "" : ",") + entry.sources;
-    d.edges = edge("input_main:out", "n:in") + "," + edge("n:out", "output_main:in");
+    d.edges = (entry.type == "noise" ? "" : edge("input_main:out", "n:in") + ",") + edge("n:out", "output_main:in");
     if (entry.listens) d.edges += "," + edge("input_main:out", "l:in");
     if (entry.notes > 0) {
         d.isInstrument = true;
@@ -156,6 +156,15 @@ int main() {
         {"oscillator, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
          subgraph("body", node("o", "oscillator"), edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
          "", "", false, 16},
+        {"fm, 16 voices", "voices", R"("subgraph":{"const":"body"})", 3.2,
+         subgraph("body",
+                  node("o", "fm", R"("level2":{"const":30},"level3":{"const":30},"level4":{"const":30},"feedback":{"const":50})"),
+                  edge("sub_in:midiOut", "o:midiIn") + "," + edge("o:out", "sub_out:in")),
+         "", "", false, 16},
+        // The input goes nowhere.
+        {"noise, white", "noise", "", 0.05},
+        {"noise, pink", "noise", R"("color":{"const":"pink"})", 0.05},
+        {"noise, brown", "noise", R"("color":{"const":"brown"})", 0.05},
         {"synth, 16 voices", "voices", R"("subgraph":{"const":"body"})", 5,
          subgraph("body",
                   node("o", "oscillator") + "," +

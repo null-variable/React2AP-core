@@ -150,6 +150,23 @@ BlockSpec soundSource(std::string name, std::vector<SettingSpec> own) {
     return b;
 }
 
+BlockSpec fm() {
+    std::vector<SettingSpec> own{choice("algorithm", {"1", "2", "3", "4", "5", "6", "7", "8"}, "1")};
+    for (int n = 1; n <= 4; ++n) own.push_back(number("ratio" + std::to_string(n), "ratio", 0.125, 32, 1, CPM));
+    for (int n = 1; n <= 4; ++n) own.push_back(number("level" + std::to_string(n), "%", 0, 100, n == 1 ? 100 : 0, CPM));
+    own.push_back(number("feedback", "%", 0, 100, 0, CPM));
+    return soundSource("fm", std::move(own));
+}
+
+// The only sound source that needs no note.
+BlockSpec noise() {
+    auto b = block("noise", {choice("color", {"white", "pink", "brown"}, "white"), number("level", "dB", -120, 12, -12, CPM),
+                             toggle("stereo", true), integer("seed", "", 0, 65535, 0, C)},
+                   TailKind::infinite, ChannelRule::stereo);
+    b.ports = {output("out")};
+    return b;
+}
+
 BlockSpec stepSequencer() {
     constexpr int maxSteps = 32;
     std::vector<SettingSpec> settings{integer("steps", "", 1, maxSteps, 16, C)};
@@ -475,6 +492,8 @@ std::vector<BlockSpec> makeCatalog() {
                                    number("pulseWidth", "%", 1, 99, 50, CPM), number("phase", "", 0, 360, 0, CP),
                                    toggle("randomPhase", false), integer("unison", "", 1, 8, 1, C),
                                    number("detune", "cents", 0, 100, 20, CPM), number("spread", "%", 0, 100, 50, CPM)}),
+        fm(),
+        noise(),
 
         // K. Analysis
         block("analyzer", {choice("fftSize", {"512", "1024", "2048", "4096", "8192", "16384"}, "2048", C),

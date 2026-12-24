@@ -5,6 +5,7 @@
 
 #include "blocks/registry.h"
 #include "dsp/crossfade.h"
+#include "dsp/decibels.h"
 #include "dsp/random_value.h"
 #include "dsp/wave_tables.h"
 
@@ -29,8 +30,6 @@ const WaveTables& triangleTables() {
     });
     return tables;
 }
-
-float toGain(double db) { return db <= -120 ? 0.0f : static_cast<float>(std::pow(10.0, db / 20)); }
 
 double wrap(double position) { return position - std::floor(position); }
 

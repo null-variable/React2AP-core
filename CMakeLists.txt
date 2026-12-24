@@ -53,6 +53,7 @@ add_library(react2ap_engine STATIC
   src/blocks/feedback/feedback.cpp
   src/blocks/filter/filter.cpp
   src/blocks/flanger/flanger.cpp
+  src/blocks/fm/fm.cpp
   src/blocks/formantFilter/formantFilter.cpp
   src/blocks/freqShift/freqShift.cpp
   src/blocks/gain/gain.cpp
@@ -64,6 +65,7 @@ add_library(react2ap_engine STATIC
   src/blocks/meter/meter.cpp
   src/blocks/midiSource/midiSource.cpp
   src/blocks/mix/mix.cpp
+  src/blocks/noise/noise.cpp
   src/blocks/oscillator/oscillator.cpp
   src/blocks/oversample/oversample.cpp
   src/blocks/pan/pan.cpp

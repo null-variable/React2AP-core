@@ -952,6 +952,42 @@
       "tail": "infinite",
       "channels": "stereo"
     },
+    "fm": {
+      "versions": [1],
+      "ports": { "midiIn": "midi", "out": "audio" },
+      "settings": {
+        "transpose": { "kind": "float", "unit": "semitones", "min": -48, "max": 48, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "fine": { "kind": "float", "unit": "cents", "min": -100, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "keyTrack": { "kind": "bool", "default": true, "accepts": ["const", "param"] },
+        "level": { "kind": "float", "unit": "dB", "min": -120, "max": 12, "default": -12, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "algorithm": { "kind": "choice", "options": ["1", "2", "3", "4", "5", "6", "7", "8"], "default": "1", "accepts": ["const", "param"] },
+        "ratio1": { "kind": "float", "unit": "ratio", "min": 0.125, "max": 32, "default": 1, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "ratio2": { "kind": "float", "unit": "ratio", "min": 0.125, "max": 32, "default": 1, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "ratio3": { "kind": "float", "unit": "ratio", "min": 0.125, "max": 32, "default": 1, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "ratio4": { "kind": "float", "unit": "ratio", "min": 0.125, "max": 32, "default": 1, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "level1": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 100, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "level2": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "level3": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "level4": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "feedback": { "kind": "float", "unit": "%", "min": 0, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] }
+      },
+      "latency": "none",
+      "tail": "infinite",
+      "channels": "stereo"
+    },
+    "noise": {
+      "versions": [1],
+      "ports": { "out": "audio" },
+      "settings": {
+        "color": { "kind": "choice", "options": ["white", "pink", "brown"], "default": "white", "accepts": ["const", "param"] },
+        "level": { "kind": "float", "unit": "dB", "min": -120, "max": 12, "default": -12, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "stereo": { "kind": "bool", "default": true, "accepts": ["const", "param"] },
+        "seed": { "kind": "int", "unit": null, "min": 0, "max": 65535, "default": 0, "accepts": ["const"] }
+      },
+      "latency": "none",
+      "tail": "infinite",
+      "channels": "stereo"
+    },
     "analyzer": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },

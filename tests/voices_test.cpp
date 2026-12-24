@@ -1,9 +1,12 @@
 // Plays notes through the voices block and the sound sources inside it.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <string>
 #include <vector>
 
+#include "dsp/noise_filter.h"
 #include "rendering.h"
 
 using namespace react2ap;
@@ -245,6 +248,165 @@ TEST_CASE("voices do not depend on the buffer size") {
     }
 }
 
+namespace {
+
+Document fmInstrument(const std::string& settings, const std::string& sources = "") {
+    auto d = instrument("", R"("level":{"const":0},)" + settings, sources);
+    d.subgraphs = replaceAll(d.subgraphs, R"("type":"oscillator")", R"("type":"fm")");
+    return d;
+}
+
+// Noise straight to the output of an effect whose input is not used.
+Document noiseEffect(const std::string& settings, const std::string& parameters = "") {
+    Document d;
+    d.parameters = parameters;
+    d.nodes = node("n", "noise", settings);
+    d.edges = edge("n:out", "output_main:in");
+    return d;
+}
+
+double rms(const Channel& channel) {
+    double sum = 0;
+    for (const float x : channel) sum += static_cast<double>(x) * static_cast<double>(x);
+    return std::sqrt(sum / static_cast<double>(channel.size()));
+}
+
+}  // namespace
+
+TEST_CASE("fm algorithms follow their formulas") {
+    const std::array<double, 4> ratios{1, 2, 3, 0.5}, levels{0.8, 0.1, 0.15, 0.2};
+    std::string settings = R"("feedback":{"const":60})";
+    for (size_t n = 0; n < 4; ++n) {
+        const auto number = std::to_string(n + 1);
+        settings += ",\"ratio" + number + "\":{\"const\":" + std::to_string(ratios[n]) + "},\"level" + number +
+                    "\":{\"const\":" + std::to_string(levels[n] * 100) + "}";
+    }
+    const double pi = std::numbers::pi;
+    for (int algorithm = 1; algorithm <= 8; ++algorithm) {
+        CAPTURE(algorithm);
+        const auto out = play(fmInstrument(R"("algorithm":{"const":")" + std::to_string(algorithm) + "\"}," + settings),
+                              {press(0, 69)}, 4800);
+        Stereo expected = constant(4800, 0, 0);
+        double last = 0, before = 0;
+        for (size_t i = 0; i < 4800; ++i) {
+            // An operator with the sum of its modulators, each already scaled by its level.
+            const auto wave = [&](size_t n, double sum) {
+                return levels[n - 1] * std::sin(2 * pi * hertz(440) * ratios[n - 1] * static_cast<double>(i) + 4 * pi * sum);
+            };
+            const double raw = std::sin(2 * pi * hertz(440) * ratios[3] * static_cast<double>(i) + 0.6 * pi * (last + before) / 2);
+            before = last;
+            last = raw;
+            const double four = levels[3] * raw;
+            double value = 0;
+            switch (algorithm) {
+                case 1: value = wave(1, wave(2, wave(3, four))); break;
+                case 2: value = wave(1, wave(2, four + wave(3, 0))); break;
+                case 3: value = wave(1, four + wave(2, wave(3, 0))); break;
+                case 4: value = wave(1, wave(3, four) + wave(2, 0)); break;
+                case 5: value = (wave(3, four) + wave(1, wave(2, 0))) / 2; break;
+                case 6: value = (wave(3, four) + wave(2, four) + wave(1, four)) / 3; break;
+                case 7: value = (wave(3, four) + wave(2, 0) + wave(1, 0)) / 3; break;
+                default: value = (four + wave(3, 0) + wave(2, 0) + wave(1, 0)) / 4;
+            }
+            expected[0][i] = expected[1][i] = static_cast<float>(value);
+        }
+        CHECK(largestDifference(out, expected) < 2e-3f);
+    }
+}
+
+TEST_CASE("fm does not depend on the buffer size, also while it changes") {
+    auto d = fmInstrument(R"("algorithm":{"param":"way"},"level2":{"mod":"l","amount":0.4,"base":{"const":30}},)"
+                          R"("ratio2":{"mod":"l","amount":0.05,"base":{"const":2}},"level4":{"const":40},"feedback":{"const":80})",
+                          node("l", "lfo", R"("rate":{"const":7})"));
+    d.parameters = choiceParam("way", R"("1","2","3","4","5","6","7","8")", "3");
+    const std::vector<MidiEvent> events{press(5, 57), midiAt(700, 0xE0, 10, 100), press(1999, 81), lift(3100, 57)};
+    const auto whole = play(d, events);
+    CHECK(loudest(whole, 0, 14400) > 0.1f);
+    for (const int size : {1, 37, 1000}) {
+        CAPTURE(size);
+        CHECK(largestDifference(play(d, events, 14400, size), whole) < 1e-4f);
+    }
+}
+
+TEST_CASE("noise colors have the right slope and level at every sample rate") {
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0})
+        for (const bool isBrown : {false, true}) {
+            CAPTURE(rate);
+            CAPTURE(isBrown);
+            NoiseFilter filter;
+            filter.prepare(isBrown, rate);
+            std::vector<double> response(static_cast<size_t>(rate * 2));
+            double energy = 0;
+            for (size_t i = 0; i < response.size(); ++i) {
+                response[i] = static_cast<double>(filter.next(i == 0 ? 1.0f : 0.0f));
+                energy += response[i] * response[i];
+            }
+            CHECK(std::fabs(10 * std::log10(energy)) < 0.05);
+
+            double lowest = 1e9, highest = -1e9;
+            for (int n = 0; n <= 20; ++n) {
+                const double frequency = 20 * std::pow(1000.0, n / 20.0);
+                const auto turn = std::polar(1.0, -2 * std::numbers::pi * frequency / rate);
+                std::complex<double> sum = 0;
+                for (size_t i = response.size(); i-- > 0;) sum = sum * turn + response[i];
+                const double level = 20 * std::log10(std::abs(sum)) + (isBrown ? 20 : 10) * std::log10(frequency / 1000);
+                lowest = std::min(lowest, level);
+                highest = std::max(highest, level);
+            }
+            CHECK((highest - lowest) / 2 < 0.5);
+        }
+}
+
+TEST_CASE("noise sounds without notes, at the same level in every color") {
+    const auto silence = constant(480000, 0, 0);
+    for (const std::string color : {"white", "pink", "brown"}) {
+        CAPTURE(color);
+        const auto out = render(noiseEffect(R"("color":{"const":")" + color + "\"}"), silence);
+        // Slow parts of brown noise need a long time to even out.
+        const double tolerance = color == "brown" ? 1.0 : 0.3;
+        for (const auto& channel : out) CHECK(std::fabs(20 * std::log10(rms(channel)) + 12) < tolerance);
+    }
+}
+
+TEST_CASE("noise settings") {
+    const auto silence = constant(24000, 0, 0);
+    const auto usual = render(noiseEffect(""), silence);
+    CHECK(largestDifference(usual, render(noiseEffect(""), silence)) == 0);
+    CHECK(largestDifference(usual, render(noiseEffect(R"("seed":{"const":1})"), silence)) > 0.1f);
+
+    double product = 0;
+    for (size_t i = 0; i < 24000; ++i) product += static_cast<double>(usual[0][i]) * static_cast<double>(usual[1][i]);
+    CHECK(std::fabs(product / 24000) < 0.05 * rms(usual[0]) * rms(usual[1]));
+
+    const auto mono = render(noiseEffect(R"("stereo":{"const":false})"), silence);
+    CHECK(mono[0] == mono[1]);
+    CHECK(mono[0] == usual[0]);
+
+    const auto off = render(noiseEffect(R"("level":{"const":-120})"), silence);
+    CHECK(rms(off[0]) == 0);
+
+    const auto d = noiseEffect(R"("color":{"param":"color"},"stereo":{"param":"wide"},"level":{"param":"level"})",
+                               choiceParam("color", R"("white","pink","brown")", "white") + "," + boolParam("wide", true) + "," +
+                                   floatParam("level", "dB", "-60", "0"));
+    const std::vector<Event> events{{101, "color", 1}, {1003, "wide", 0}, {2001, "level", -20}, {3000, "color", 2}, {4001, "wide", 1}};
+    const auto whole = render(d, silence, 512, events);
+    for (const int size : {1, 37, 1000}) {
+        CAPTURE(size);
+        CHECK(largestDifference(render(d, silence, size, events), whole) < 1e-5f);
+    }
+}
+
+TEST_CASE("each note has its own noise") {
+    auto d = instrument("", R"("level":{"const":0})");
+    d.subgraphs = subgraph("body", node("n", "noise"), edge("n:out", "sub_out:in"));
+    const auto one = play(d, {press(100, 60)});
+    CHECK(loudest(one, 0, 100) == 0);
+    CHECK(loudest(one, 100, 14400) > 0.1f);
+    const auto two = play(d, {press(100, 60), press(100, 64)});
+    const double ratio = rms(two[0]) / rms(one[0]);
+    CHECK(std::fabs(ratio - std::numbers::sqrt2) < 0.05);  // Twice the same noise would give 2.
+}
+
 TEST_CASE("nodes that need voices are refused elsewhere") {
     const auto good = instrument("", sineAtFull);
     CHECK(codes(good) == "");
@@ -256,9 +418,12 @@ TEST_CASE("nodes that need voices are refused elsewhere") {
 
     Document outside;
     outside.isInstrument = true;
-    outside.nodes = node("o", "oscillator");
     outside.edges = edge("input_keys:midiOut", "o:midiIn") + "," + edge("o:out", "output_main:in");
-    CHECK(codes(outside) == "E_VOICES");
+    for (const std::string type : {"oscillator", "fm"}) {
+        CAPTURE(type);
+        outside.nodes = node("o", type);
+        CHECK(codes(outside) == "E_VOICES");
+    }
 
     CHECK(codes(instrument(R"("count":{"const":2},"unison":{"const":3})", sineAtFull)) == "E_RANGE");
 
