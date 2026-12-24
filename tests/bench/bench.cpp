@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
@@ -140,7 +141,13 @@ double measure(const Entry& entry, const std::array<std::vector<float>, 2>& inpu
 
 }  // namespace
 
-int main() {
+// Fails when a block costs more than its budget times the first argument, 1 by default.
+int main(int argc, char** argv) {
+    const double slack = argc > 1 ? std::atof(argv[1]) : 1;
+    if (!(slack >= 1)) {
+        std::fprintf(stderr, "The slack has to be a number from 1 on.\n");
+        return 2;
+    }
     const std::vector<Entry> entries{
         {"gain", "gain", R"("db":{"const":-6})", 0.05},
         {"pan", "pan", "", 0.05},
@@ -255,7 +262,7 @@ int main() {
     for (const auto& entry : entries) {
         const double cost = measure(entry, entry.hasPitch ? pitched : input);
         const bool good = cost >= 0 && cost <= entry.budget;
-        passed = passed && good;
+        passed = passed && cost >= 0 && cost <= entry.budget * slack;
         std::printf("%-26s %8.3f %8.2f%s\n", entry.label.c_str(), cost, entry.budget,
                     cost < 0 ? "  FAILED TO RUN" : good ? "" : "  OVER BUDGET");
     }

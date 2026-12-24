@@ -27,12 +27,13 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
-      # The budgets are meant for an Apple M1.
+      # The runners are shared virtual M1s, on which the same commit has cost up to 1.7 times as much in another run.
+      # So only a block far over its budget fails. The log marks every block over it.
       - name: Check the performance budgets
         if: runner.os == 'macOS' && matrix.preset == 'release'
         run: |
           sysctl -n machdep.cpu.brand_string
-          ./build/release/tests/react2ap_bench
+          ./build/release/tests/react2ap_bench 3
 
   package:
     runs-on: macos-15
