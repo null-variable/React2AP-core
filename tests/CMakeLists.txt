@@ -93,6 +93,24 @@ add_custom_target(update-golden
   COMMAND ${CMAKE_COMMAND} -E env REACT2AP_UPDATE_GOLDEN=1 $<TARGET_FILE:react2ap_tests> "--test-case=golden files"
   VERBATIM)
 
+# Readers of data from outside. The ordinary tests run each target on the files in fuzz/inputs, which also
+# keep every input that has crashed one. Not on Windows, where the target for messages could write presets.
+if(NOT WIN32)
+  foreach(name graph message sound state)
+    add_executable(react2ap_fuzz_${name} fuzz/${name}.cpp)
+    target_link_libraries(react2ap_fuzz_${name} PRIVATE react2ap_bridge react2ap_engine)
+    target_include_directories(react2ap_fuzz_${name} PRIVATE .)
+    set(inputs ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/inputs/${name})
+    if(REACT2AP_FUZZ)
+      target_link_options(react2ap_fuzz_${name} PRIVATE -fsanitize=fuzzer)
+      add_test(NAME react2ap_fuzz_${name} COMMAND react2ap_fuzz_${name} -runs=0 ${inputs})
+    else()
+      target_sources(react2ap_fuzz_${name} PRIVATE fuzz/replay.cpp)
+      add_test(NAME react2ap_fuzz_${name} COMMAND react2ap_fuzz_${name} ${inputs})
+    endif()
+  endforeach()
+endif()
+
 # Not a test: the result only means something in a release build on a quiet machine.
 add_executable(react2ap_bench bench/bench.cpp)
 target_link_libraries(react2ap_bench PRIVATE react2ap_engine)

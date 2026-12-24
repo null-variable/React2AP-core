@@ -30,6 +30,13 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "REACT2AP_SANITIZE": "realtime" }
     },
     {
+      "name": "fuzz",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo", "REACT2AP_SANITIZE": "address,undefined", "REACT2AP_FUZZ": "ON"
+      }
+    },
+    {
       "name": "release",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
@@ -45,6 +52,11 @@
     { "name": "asan", "configurePreset": "asan" },
     { "name": "tsan", "configurePreset": "tsan" },
     { "name": "rtsan", "configurePreset": "rtsan" },
+    {
+      "name": "fuzz",
+      "configurePreset": "fuzz",
+      "targets": ["react2ap_fuzz_graph", "react2ap_fuzz_message", "react2ap_fuzz_sound", "react2ap_fuzz_state"]
+    },
     { "name": "release", "configurePreset": "release" },
     { "name": "package", "configurePreset": "package", "targets": ["engine-package"] }
   ],

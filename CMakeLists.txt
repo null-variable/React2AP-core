@@ -3,6 +3,7 @@ project(React2AP-core VERSION 0.1.0 LANGUAGES C CXX)
 
 option(REACT2AP_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 set(REACT2AP_SANITIZE "" CACHE STRING "Value for -fsanitize=, e.g. address,undefined")
+option(REACT2AP_FUZZ "Build the fuzz targets with libFuzzer, which Apple's Clang does not have" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +28,9 @@ endif()
 if(REACT2AP_SANITIZE)
   add_compile_options(-fsanitize=${REACT2AP_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer)
   add_link_options(-fsanitize=${REACT2AP_SANITIZE})
+endif()
+if(REACT2AP_FUZZ)
+  add_compile_options(-fsanitize=fuzzer-no-link)  # Tells the fuzzer which code an input reaches.
 endif()
 
 include(cmake/dependencies.cmake)

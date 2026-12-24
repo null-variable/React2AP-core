@@ -17,15 +17,20 @@ cmake --build --preset debug
 ```
 
 Presets: `debug`, `asan` (address and undefined behaviour sanitizers), `tsan` (thread
-sanitizer), `rtsan` (stops when the audio thread allocates, locks or waits) and `release`.
+sanitizer), `rtsan` (stops when the audio thread allocates, locks or waits), `fuzz` and `release`.
 
-`rtsan` needs Clang 20 or later from LLVM, because Apple's Clang does not have the tool:
+`rtsan` and `fuzz` need Clang 20 or later from LLVM, because Apple's Clang has neither tool:
 
 ```sh
 llvm=$(brew --prefix llvm)
-cmake --preset rtsan -DCMAKE_C_COMPILER=$llvm/bin/clang -DCMAKE_CXX_COMPILER=$llvm/bin/clang++
-cmake --build --preset rtsan
+cmake --preset fuzz -DCMAKE_C_COMPILER=$llvm/bin/clang -DCMAKE_CXX_COMPILER=$llvm/bin/clang++
+cmake --build --preset fuzz
+mkdir -p build/corpus/state
+./build/fuzz/tests/react2ap_fuzz_state -max_total_time=60 build/corpus/state tests/fuzz/inputs/state
 ```
+
+There is a fuzz target for each kind of data from outside: `graph`, `message` (from the screen), `sound` and
+`state`. When one crashes, add the input it writes to `tests/fuzz/inputs/`, which the ordinary tests run too.
 
 | Target | Use |
 | --- | --- |

@@ -35,7 +35,7 @@ jobs:
           sysctl -n machdep.cpu.brand_string
           ./build/release/tests/react2ap_bench 3
 
-  # Apple's Clang has no RealtimeSanitizer.
+  # Apple's Clang has neither RealtimeSanitizer nor libFuzzer.
   realtime:
     runs-on: macos-15
     timeout-minutes: 60
@@ -48,6 +48,32 @@ jobs:
           cmake --preset rtsan -DCMAKE_C_COMPILER=$llvm/bin/clang -DCMAKE_CXX_COMPILER=$llvm/bin/clang++
           cmake --build --preset rtsan --target react2ap_tests
       - run: ./build/rtsan/tests/react2ap_tests
+
+  fuzz:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: brew install ninja llvm
+      - name: Build
+        run: |
+          llvm=$(brew --prefix llvm)
+          cmake --preset fuzz -DCMAKE_C_COMPILER=$llvm/bin/clang -DCMAKE_CXX_COMPILER=$llvm/bin/clang++
+          cmake --build --preset fuzz
+      - name: Fuzz each target for a minute
+        run: |
+          mkdir crashes
+          for name in graph message sound state; do
+            mkdir -p corpus/$name
+            ./build/fuzz/tests/react2ap_fuzz_$name -max_total_time=60 -timeout=10 -rss_limit_mb=4096 -max_len=65536 \
+              -print_final_stats=1 -artifact_prefix=crashes/$name- corpus/$name tests/fuzz/inputs/$name
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: crashes
+          path: crashes
+          if-no-files-found: ignore
 
   windows:
     runs-on: windows-2022
