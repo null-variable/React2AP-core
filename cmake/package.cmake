@@ -32,7 +32,9 @@ foreach(entry
     "AudioUnitSDK|${AudioUnitSDK_SOURCE_DIR}/LICENSE.txt"
     "PFFFT|${pffft_SOURCE_DIR}/LICENSE.txt"
     "dr_libs|${dr_libs_SOURCE_DIR}/LICENSE"
-    "r8brain-free-src|${r8brain_SOURCE_DIR}/LICENSE")
+    "r8brain-free-src|${r8brain_SOURCE_DIR}/LICENSE"
+    "Signalsmith Stretch|${signalsmith_stretch_SOURCE_DIR}/LICENSE.txt"
+    "Signalsmith Linear|${signalsmith_linear_SOURCE_DIR}/LICENSE.txt")
   string(REPLACE "|" ";" entry "${entry}")
   list(GET entry 0 name)
   list(GET entry 1 file)

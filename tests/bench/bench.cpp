@@ -35,6 +35,7 @@ struct Entry {
     bool listens = false;      // The source l hears the input.
     int notes = 0;             // How many keys an instrument holds. An effect has none.
     bool isMidi = false;       // A MIDI plugin, whose keys go down and up all the time.
+    bool hasPitch = false;     // The input is a saw instead of noise.
 };
 
 std::string eqBands() {
@@ -61,6 +62,17 @@ std::vector<float> noise(size_t length) {
     for (auto& sample : out) {
         state = state * 1664525u + 1013904223u;
         sample = static_cast<float>(static_cast<int32_t>(state)) / 2147483648.0f;
+    }
+    return out;
+}
+
+std::vector<float> saw(size_t length, double frequency) {
+    std::vector<float> out(length);
+    double at = 0;
+    for (auto& sample : out) {
+        sample = static_cast<float>(at - 0.5);
+        at += frequency / sampleRate;
+        if (at >= 1) at -= 1;
     }
     return out;
 }
@@ -173,6 +185,10 @@ int main() {
         {"gain, by a correlation", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.05, "", "", node("l", "correlation"), true},
         {"gain, by a pitchDetect", "gain", R"("db":{"mod":"l","amount":0.1,"base":{"const":-6}})", 0.3, "", "", node("l", "pitchDetect"), true},
         {"vocoder, 16 bands", "vocoder", "", 0.5},
+        {"pitchShift, poly", "pitchShift", R"("semitones":{"const":7},"preserveFormants":{"const":true})", 1.5},
+        {"pitchShift, mono", "pitchShift", R"("semitones":{"const":24},"mode":{"const":"mono"},"preserveFormants":{"const":true})", 0.5,
+         "", "", "", false, 0, false, true},
+        {"pitchShift, instant", "pitchShift", R"("semitones":{"const":12},"mode":{"const":"instant"})", 0.2},
         {"spectral, 2048", "spectral", R"("threshold":{"const":-60},"blur":{"const":200})", 0.5},
         {"granular, 16 grains", "granular", R"("density":{"const":200},"pitch":{"const":7})", 0.5},
         {"oscillator, 16 voices", "voices", R"("subgraph":{"const":"body"})", 1.6,
@@ -228,10 +244,12 @@ int main() {
     };
     const std::array<std::vector<float>, 2> input{noise(static_cast<size_t>(buffers) * bufferSize),
                                                   noise(static_cast<size_t>(buffers) * bufferSize)};
+    const auto wave = saw(input[0].size(), 220);
+    const std::array<std::vector<float>, 2> pitched{wave, wave};
     bool passed = true;
     std::printf("%-26s %8s %8s\n", "% of real time", "cost", "budget");
     for (const auto& entry : entries) {
-        const double cost = measure(entry, input);
+        const double cost = measure(entry, entry.hasPitch ? pitched : input);
         const bool good = cost >= 0 && cost <= entry.budget;
         passed = passed && good;
         std::printf("%-26s %8.3f %8.2f%s\n", entry.label.c_str(), cost, entry.budget,

@@ -100,6 +100,27 @@ add_library(react2ap_r8brain STATIC ${r8brain_SOURCE_DIR}/r8bbase.cpp)
 target_include_directories(react2ap_r8brain SYSTEM PUBLIC ${r8brain_SOURCE_DIR})
 target_link_libraries(react2ap_r8brain PUBLIC Threads::Threads)
 
+# Signalsmith Linear (MIT): the FFT of Signalsmith Stretch. 0.6.6. Its backends of the operating system stay
+# off, so that the output is the same on every platform.
+CPMAddPackage(
+  NAME signalsmith_linear
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+  GIT_TAG 7bb1c8f36794d6980080ce817c91f8da8fe56a66
+  DOWNLOAD_ONLY YES
+)
+
+# Signalsmith Stretch (MIT): pitch shifting of mixed sound. Header only.
+CPMAddPackage(
+  NAME signalsmith_stretch
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+  GIT_TAG 88061fd4eda56a2353c5d65c74aa3f4ccf76f9da
+  GIT_CONFIG submodule.active=none  # Only its command line tool needs them.
+  DOWNLOAD_ONLY YES
+)
+add_library(react2ap_stretch INTERFACE)
+target_include_directories(react2ap_stretch SYSTEM INTERFACE
+  ${signalsmith_stretch_SOURCE_DIR}/include ${signalsmith_linear_SOURCE_DIR}/include)
+
 if(REACT2AP_BUILD_TESTS)
   # doctest (MIT): unit tests only. 2.5.3
   CPMAddPackage(

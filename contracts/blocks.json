@@ -963,6 +963,32 @@
       "channels": "same",
       "modSource": "bipolar"
     },
+    "pitchShift": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "semitones": { "kind": "float", "unit": "semitones", "min": -24, "max": 24, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "fine": { "kind": "float", "unit": "cents", "min": -100, "max": 100, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "mode": { "kind": "choice", "options": ["poly", "mono", "instant"], "default": "poly", "accepts": ["const", "param"], "latency": true },
+        "range": { "kind": "choice", "options": ["low", "mid", "high"], "default": "mid", "accepts": ["const", "param"], "latency": true },
+        "preserveFormants": { "kind": "bool", "default": false, "accepts": ["const", "param"] }
+      },
+      "latency": "settings",
+      "tail": "settings",
+      "channels": "same"
+    },
+    "formantShift": {
+      "versions": [1],
+      "ports": { "in": "audio", "out": "audio" },
+      "settings": {
+        "semitones": { "kind": "float", "unit": "semitones", "min": -12, "max": 12, "default": 0, "scale": { "kind": "linear" }, "accepts": ["const", "param", "mod"] },
+        "mode": { "kind": "choice", "options": ["poly", "mono"], "default": "mono", "accepts": ["const", "param"], "latency": true },
+        "range": { "kind": "choice", "options": ["low", "mid", "high"], "default": "mid", "accepts": ["const", "param"], "latency": true }
+      },
+      "latency": "settings",
+      "tail": "settings",
+      "channels": "same"
+    },
     "granular": {
       "versions": [1],
       "ports": { "in": "audio", "out": "audio" },

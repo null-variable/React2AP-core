@@ -57,6 +57,7 @@ add_library(react2ap_engine STATIC
   src/blocks/flanger/flanger.cpp
   src/blocks/fm/fm.cpp
   src/blocks/formantFilter/formantFilter.cpp
+  src/blocks/formantShift/formantShift.cpp
   src/blocks/freqShift/freqShift.cpp
   src/blocks/gain/gain.cpp
   src/blocks/gate/gate.cpp
@@ -75,6 +76,7 @@ add_library(react2ap_engine STATIC
   src/blocks/pan/pan.cpp
   src/blocks/phaser/phaser.cpp
   src/blocks/pitchDetect/pitchDetect.cpp
+  src/blocks/pitchShift/pitchShift.cpp
   src/blocks/polarity/polarity.cpp
   src/blocks/random/random.cpp
   src/blocks/reverb/reverb.cpp
@@ -122,7 +124,7 @@ add_library(react2ap_engine STATIC
 target_include_directories(react2ap_engine PUBLIC src)
 target_compile_definitions(react2ap_engine PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
-  react2ap_choc react2ap_dr_libs react2ap_r8brain PFFFT::PFFFT Threads::Threads)
+  react2ap_choc react2ap_dr_libs react2ap_r8brain react2ap_stretch PFFFT::PFFFT Threads::Threads)
 
 # The messages between the plugin's screen and the engine.
 add_library(react2ap_bridge STATIC
