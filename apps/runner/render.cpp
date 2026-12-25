@@ -308,7 +308,7 @@ std::optional<Rendering> render(const RenderJob& job, std::vector<GraphError>& e
         return {};
     }
     const auto before = errors.size();
-    auto library = loadOwnBlocks(job.bundle, errors);
+    auto library = loadOwnBlocks(job.graph.parent_path(), errors);
     if (errors.size() != before) return {};
     auto parsed = parseGraph({reinterpret_cast<const char*>(bytes->data()), bytes->size()}, std::move(library));
     if (!parsed.graph) {

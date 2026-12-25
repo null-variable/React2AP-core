@@ -86,7 +86,8 @@ the sound may never end.
 
 Only `graph`, `output` and `input` are required. The input is a WAV, AIFF or FLAC file, or a signal:
 `sine`, `noise`, `impulse` or `silence`. Paths are relative to the job file, and default resources are
-looked for next to `graph.json` unless `bundle` names another folder. The output is not moved by the latency.
+looked for next to `graph.json` unless `bundle` names another folder. A library with own blocks is always next to
+`graph.json`. The output is not moved by the latency.
 
 `saveState` names a file that gets the plugin's state as the rendering starts. `state` names such a file to
 load, also from an earlier version of the plugin, before `resources` and `parameters` are set.

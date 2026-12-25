@@ -176,13 +176,13 @@ TEST_CASE("a built plugin runs its own blocks") {
     CHECK(last(REACT2AP_OTHER_INTERFACE) == 0);
 }
 
-TEST_CASE("the runner takes the library from the bundle") {
+TEST_CASE("the runner takes the library from the folder of graph.json") {
     const auto folder = fs::temp_directory_path() / "react2ap-own-blocks-test";
     fs::create_directories(folder);
     std::ofstream(folder / "graph.json", std::ios::binary) << chain("boost", R"("amount":{"const":0})").json();
     RenderJob job;
     job.graph = folder / "graph.json";
-    job.bundle = folder;
+    job.bundle = folder / "resources";  // Only for resources.
     job.input = Signal{SignalKind::sine, 1000, 1, -12};
 
     const auto install = [&](const char* library) {
