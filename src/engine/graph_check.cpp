@@ -42,7 +42,7 @@ bool needsVoice(const Node& node) {
 
 // Whether the block changes the MIDI of the whole plugin.
 bool isMidiBlock(const Node& node) {
-    return node.type != "busIn" && findBlock(node.type)->findPort("midiOut", false);
+    return node.type != "busIn" && node.block->findPort("midiOut", false);
 }
 
 class Checker {
@@ -88,7 +88,7 @@ private:
         const auto found = nodes.find(ref.node);
         if (found == nodes.end()) return {};
         const auto& node = *found->second;
-        const auto& block = *findBlock(node.type);
+        const auto& block = *node.block;
         const auto* port = block.findPort(ref.port, isInput);
         if (!port) return {};
 
@@ -121,7 +121,7 @@ private:
             const auto sender = byId.find(edges[i].from.node);
             const auto target = byId.find(edges[i].to.node);
             if (from == PortKind::midi && to == PortKind::midi && sender != byId.end() && target != byId.end() &&
-                isMidiBlock(*sender->second) && findBlock(target->second->type)->modSource != ModSource::none)
+                isMidiBlock(*sender->second) && target->second->block->modSource != ModSource::none)
                 fail("E_PORT", at, "Modulation sources only take MIDI from an input");
         }
         if (hasCycle(nodes, edges)) fail("E_CYCLE", path + ".edges", "Loops are only possible with a feedback node");
@@ -301,7 +301,7 @@ private:
         std::vector<std::unordered_map<std::string, bool>> isSource(top + 1);
         for (size_t scope = 0; scope <= top; ++scope)
             for (const auto& node : nodesOf(scope)) {
-                isSource[scope].emplace(node.id, findBlock(node.type)->modSource != ModSource::none);
+                isSource[scope].emplace(node.id, node.block->modSource != ModSource::none);
                 if (!usesSubgraph(node)) continue;
                 if (const auto* subgraph = graph.findSubgraph(constString(node, "subgraph")))
                     users[static_cast<size_t>(subgraph - graph.subgraphs.data())].insert(scope);
@@ -353,7 +353,7 @@ private:
 
     // The shortest delay the setting can take, in samples at the lowest sample rate.
     double shortestDelay(const Node& node, std::string_view settingName) const {
-        const auto& spec = *findBlock(node.type)->findSetting(settingName);
+        const auto& spec = *node.block->findSetting(settingName);
         // Parameters are clamped to the setting's range, as the engine does.
         const auto smallest = [&](const ParamRef& ref) {
             const auto& parameter = *graph.findParameter(ref.id);
@@ -417,7 +417,8 @@ private:
 
     // ---- Streams
 
-    static bool canProduce(const std::string& type, StreamKind kind) {
+    static bool canProduce(const Node& node, StreamKind kind) {
+        const auto& type = node.type;
         switch (kind) {
             case StreamKind::spectrum: return type == "analyzer";
             case StreamKind::meter:
@@ -425,7 +426,7 @@ private:
                        type == "gate" || type == "transient" || type == "dynamicEq";
             case StreamKind::waveform: return type == "scope";
             case StreamKind::correlation: return type == "correlation";
-            case StreamKind::modValue: return findBlock(type)->modSource != ModSource::none;
+            case StreamKind::modValue: return node.block->modSource != ModSource::none;
         }
         return false;
     }
@@ -450,7 +451,7 @@ private:
                 fail("E_PARAM_REF", at + ".node", "No such node: " + stream.node);
                 continue;
             }
-            if (!canProduce(node->type, stream.kind)) {
+            if (!canProduce(*node, stream.kind)) {
                 fail("E_SCHEMA", at + ".kind", node->type + " does not produce this kind of stream");
                 continue;
             }

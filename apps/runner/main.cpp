@@ -1,9 +1,11 @@
 // react2ap_runner <job.json>: renders the job and prints the result, or what is wrong, as JSON.
+// react2ap_runner --blocks <library>: prints the catalog of a plugin's own blocks, like contracts/blocks.json.
 // Exit codes, the same as the CLI's: 0 done, 1 the graph or job cannot be used, 2 wrong usage, 3 internal error.
 #include <exception>
 #include <iostream>
 #include <string>
 
+#include "engine/block_library.h"
 #include "engine/json.h"
 #include "platform/files.h"
 #include "render.h"
@@ -32,6 +34,14 @@ int run(const std::filesystem::path& file) {
     return 0;
 }
 
+int printBlocks(const std::filesystem::path& file) {
+    std::vector<GraphError> errors;
+    const auto library = BlockLibrary::load(file, errors);
+    if (!library) return report(errors, 1);
+    std::cout << catalogToJson(library->blocks());
+    return 0;
+}
+
 }  // namespace
 
 #if defined(_WIN32)
@@ -39,12 +49,13 @@ int wmain(int argc, wchar_t** argv) {  // The paths of main lose letters outside
 #else
 int main(int argc, char** argv) {
 #endif
-    if (argc != 2) {
-        std::cerr << "usage: react2ap_runner <job.json>\n";
+    const bool printsBlocks = argc == 3 && std::filesystem::path(argv[1]) == "--blocks";
+    if (argc != 2 && !printsBlocks) {
+        std::cerr << "usage: react2ap_runner <job.json>\n       react2ap_runner --blocks <library>\n";
         return 2;
     }
     try {
-        return run(argv[1]);
+        return printsBlocks ? printBlocks(argv[2]) : run(argv[1]);
     } catch (const std::exception& e) {
         return report({{"E_INTERNAL", "", e.what()}}, 3);
     }

@@ -264,8 +264,8 @@ std::unique_ptr<Engine> Engine::create(Graph graph, std::vector<GraphError>& err
     const auto check = [&](const std::vector<Node>& nodes, const std::string& scope) {
         for (size_t i = 0; i < nodes.size(); ++i) {
             const auto& node = nodes[i];
-            const auto& spec = *findBlock(node.type);
-            if (node.type != "busIn" && node.type != "busOut" && !createBlock(node.type, Settings(spec)))
+            const auto& spec = *node.block;
+            if (node.type != "busIn" && node.type != "busOut" && !createBlock(node, Settings(spec)))
                 errors.push_back({"E_UNKNOWN_BLOCK", scope + ".nodes[" + std::to_string(i) + "].type",
                                   "This engine cannot run " + node.type + " yet"});
             // Parameters behind latency settings must hold still until the next activation.

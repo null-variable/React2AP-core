@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "clapwrapper/wrapper_host.h"
+#include "engine/block_library.h"
 #include "formats/clap_plugin.h"
 #include "platform/files.h"
 
@@ -216,7 +217,10 @@ bool DevHost::setState(std::span<const std::byte> bytes) { return instance->rest
 std::vector<GraphError> DevHost::load(const std::filesystem::path& folder) {
     const auto bytes = readBytes(folder / "graph.json");
     if (!bytes) return {{"E_IO", "", "Cannot read " + toUtf8(folder / "graph.json")}};
-    auto parsed = parseGraph({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+    std::vector<GraphError> errors;
+    auto library = loadOwnBlocks(folder, errors, format == "devhost");  // The app does not load its files again.
+    if (!errors.empty()) return errors;
+    auto parsed = parseGraph({reinterpret_cast<const char*>(bytes->data()), bytes->size()}, std::move(library));
     if (!parsed.graph) return parsed.errors;
 
     PluginBundle bundle;

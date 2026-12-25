@@ -2,7 +2,13 @@
 
 #include <utility>
 
+#include "engine/block_library.h"
+
 namespace react2ap {
+
+std::unique_ptr<Block> createBlock(const Node& node, const Settings& settings) {
+    return node.block->own ? makeOwnBlock(*node.block, node.version, settings) : createBlock(node.type, settings);
+}
 
 std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settings) {
     using Make = std::unique_ptr<Block> (*)(const Settings&);

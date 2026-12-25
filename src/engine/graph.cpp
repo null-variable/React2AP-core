@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "engine/block_library.h"
 #include "engine/catalog.h"
 #include "engine/graph_check.h"
 #include "engine/json.h"
@@ -26,17 +27,6 @@ bool matches(const std::string& text, const std::regex& pattern) {
     return text.size() <= 256 && std::regex_match(text, pattern);
 }
 
-bool isIdentifier(const std::string& text) {
-    static const std::regex pattern("[a-z][a-zA-Z0-9_]{0,63}");
-    return matches(text, pattern);
-}
-
-bool isUnit(const std::string& text) {
-    static const std::set<std::string> units{"Hz",    "dB",    "ms",      "s",  "%", "semitones",
-                                             "cents", "ratio", "samples", "bpm"};
-    return units.contains(text);
-}
-
 std::string joinPath(const std::string& path, std::string_view key) {
     return path.empty() ? std::string(key) : path + "." + std::string(key);
 }
@@ -45,7 +35,8 @@ std::string indexPath(const std::string& path, size_t index) { return path + "["
 
 class Parser {
 public:
-    ParseResult parse(std::string_view json) {
+    ParseResult parse(std::string_view json, std::shared_ptr<const BlockLibrary> library) {
+        graph.library = std::move(library);
         readDocument(json);
         ParseResult result;
         if (errors.empty()) result.graph = std::move(graph);
@@ -542,6 +533,8 @@ private:
             node.version = readInt(item["version"], at + ".version").value_or(0);
 
             const auto* block = findBlock(node.type);
+            if (!block && graph.library) block = graph.library->find(node.type);
+            node.block = block;
             if (!block) return fail("E_UNKNOWN_BLOCK", at + ".type", "Unknown block: " + node.type);
             if (std::find(block->versions.begin(), block->versions.end(), node.version) == block->versions.end())
                 return fail("E_UNKNOWN_BLOCK", at + ".version", "This engine does not have that block version");
@@ -921,6 +914,17 @@ const Item* findById(const std::vector<Item>& items, std::string_view id) {
 
 }  // namespace
 
+bool isIdentifier(const std::string& text) {
+    static const std::regex pattern("[a-z][a-zA-Z0-9_]{0,63}");
+    return matches(text, pattern);
+}
+
+bool isUnit(const std::string& text) {
+    static const std::set<std::string> units{"Hz",    "dB",    "ms",      "s",  "%", "semitones",
+                                             "cents", "ratio", "samples", "bpm"};
+    return units.contains(text);
+}
+
 const Parameter* Graph::findParameter(std::string_view id) const { return findById(parameters, id); }
 const Resource* Graph::findResource(std::string_view id) const { return findById(resources, id); }
 const Subgraph* Graph::findSubgraph(std::string_view id) const { return findById(subgraphs, id); }
@@ -931,7 +935,9 @@ const Bus* Graph::findBus(std::string_view id, bool isInput) const {
     return nullptr;
 }
 
-ParseResult parseGraph(std::string_view json) { return Parser().parse(json); }
+ParseResult parseGraph(std::string_view json, std::shared_ptr<const BlockLibrary> library) {
+    return Parser().parse(json, std::move(library));
+}
 
 uint32_t hashHostId(std::string_view id) {
     uint32_t hash = 2166136261u;

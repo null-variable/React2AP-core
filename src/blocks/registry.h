@@ -9,6 +9,7 @@
 namespace react2ap {
 
 // Null for blocks without an implementation. `settings` must outlive the block.
+std::unique_ptr<Block> createBlock(const Node& node, const Settings& settings);
 std::unique_ptr<Block> createBlock(std::string_view type, const Settings& settings);
 
 std::unique_ptr<Block> makeAllpass(const Settings& settings);

@@ -112,6 +112,7 @@ add_library(react2ap_engine STATIC
   src/blocks/waveshaper/waveshaper.cpp
   src/blocks/wavetable/wavetable.cpp
   src/dsp/fft.cpp
+  src/engine/block_library.cpp
   src/engine/catalog.cpp
   src/engine/catalog_json.cpp
   src/engine/checksum.cpp
@@ -132,10 +133,10 @@ add_library(react2ap_engine STATIC
   src/resources/sample.cpp
   src/resources/wavetable.cpp
 )
-target_include_directories(react2ap_engine PUBLIC src)
+target_include_directories(react2ap_engine PUBLIC src PRIVATE include)
 target_compile_definitions(react2ap_engine PRIVATE REACT2AP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(react2ap_engine PUBLIC react2ap_options PRIVATE
-  react2ap_choc react2ap_dr_libs react2ap_r8brain react2ap_stretch PFFFT::PFFFT Threads::Threads)
+  react2ap_choc react2ap_dr_libs react2ap_r8brain react2ap_stretch PFFFT::PFFFT Threads::Threads ${CMAKE_DL_LIBS})
 
 # The messages between the plugin's screen and the engine.
 add_library(react2ap_bridge STATIC

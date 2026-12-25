@@ -13,6 +13,7 @@
 #include <dr_wav.h>
 
 #include "blocks/loudness/measure.h"
+#include "engine/block_library.h"
 #include "engine/engine.h"
 #include "engine/json.h"
 #include "engine/parameter_text.h"
@@ -306,7 +307,10 @@ std::optional<Rendering> render(const RenderJob& job, std::vector<GraphError>& e
         errors.push_back({"E_IO", "graph", "Cannot read " + toUtf8(job.graph)});
         return {};
     }
-    auto parsed = parseGraph({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+    const auto before = errors.size();
+    auto library = loadOwnBlocks(job.bundle, errors);
+    if (errors.size() != before) return {};
+    auto parsed = parseGraph({reinterpret_cast<const char*>(bytes->data()), bytes->size()}, std::move(library));
     if (!parsed.graph) {
         errors.insert(errors.end(), parsed.errors.begin(), parsed.errors.end());
         return {};

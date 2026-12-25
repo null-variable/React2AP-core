@@ -10,7 +10,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "engine/block_library.h"
 #include "engine/json.h"
 #include "formats/clap_plugin.h"
 
@@ -82,7 +84,11 @@ std::unique_ptr<LoadedBundle> load(const char* pluginPath) {
     bundle->resources = resourcesOf(pluginPath);
     std::ifstream file(bundle->resources / "graph.json", std::ios::binary);
     const std::string json{std::istreambuf_iterator<char>(file), {}};
-    auto parsed = parseGraph(json);
+    std::vector<GraphError> errors;
+    auto library = loadOwnBlocks(bundle->resources, errors);
+    ParseResult parsed;
+    if (errors.empty()) parsed = parseGraph(json, std::move(library));
+    else parsed.errors = std::move(errors);
     if (parsed.graph) {
         bundle->info = parsed.graph->plugin;
         bundle->graph = std::move(parsed.graph);

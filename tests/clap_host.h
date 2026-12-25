@@ -30,11 +30,14 @@ struct ParamChange {
 
 class Host {
 public:
-    explicit Host(const std::string& graphJson, bool offline = false) {
+    // `ownBlocks` is a library that the plugin gets under the name `ownName`.
+    explicit Host(const std::string& graphJson, bool offline = false, const char* ownBlocks = nullptr,
+                  const char* ownName = nullptr) {
         folder = fs::temp_directory_path() / ("react2ap-clap-" + std::to_string(reinterpret_cast<uintptr_t>(this)));
         fs::create_directories(folder / "Contents" / "Resources");
         std::ofstream(folder / "Contents" / "Resources" / "graph.json", std::ios::binary) << graphJson;
 
+        if (ownBlocks) fs::copy_file(ownBlocks, folder / "Contents" / "Resources" / ownName);
         std::string problem;
         library = openLibrary(REACT2AP_CLAP_BINARY, problem);
         REQUIRE_MESSAGE(library, problem);

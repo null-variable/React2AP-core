@@ -89,6 +89,7 @@ add_custom_target(engine-package
   COMMAND ${CMAKE_COMMAND} -E copy ${program_files} ${package}/bin
   ${plugin_copies}
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/contracts ${package}/contracts
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/include ${package}/include
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_BINARY_DIR}/NOTICE ${PROJECT_SOURCE_DIR}/LICENSE ${package}
   DEPENDS ${programs} ${plugin_targets}
   VERBATIM

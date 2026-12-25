@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +12,9 @@
 #include <vector>
 
 namespace react2ap {
+
+struct BlockSpec;
+class BlockLibrary;
 
 struct GraphError {
     std::string code;     // "E_SCHEMA", "E_CYCLE", ...
@@ -90,6 +94,7 @@ struct Parameter {
 struct Node {
     std::string id, type;
     int version = 1;
+    const BlockSpec* block = nullptr;  // Of the engine, or of the graph's library.
     std::optional<SettingValue> bypass;
     std::map<std::string, SettingValue, std::less<>> settings;
 };
@@ -152,6 +157,7 @@ struct Graph {
     std::vector<Subgraph> subgraphs;
     std::vector<Stream> streams;
     std::vector<Migration> migrations;
+    std::shared_ptr<const BlockLibrary> library;  // The plugin's own blocks, if it has any.
 
     const Parameter* findParameter(std::string_view id) const;
     const Bus* findBus(std::string_view id, bool isInput) const;
@@ -169,10 +175,14 @@ struct ParseResult {
 };
 
 // Reads and fully checks a graph.json document. Never throws on bad input.
-ParseResult parseGraph(std::string_view json);
+ParseResult parseGraph(std::string_view json, std::shared_ptr<const BlockLibrary> library = nullptr);
 
 // {"errors":[{"code":...,"path":...,"message":...}]}, as the programs for the build tool print it.
 std::string errorsToJson(const std::vector<GraphError>& errors);
+
+// Whether the text can be the id of a parameter, a node and so on.
+bool isIdentifier(const std::string& text);
+bool isUnit(const std::string& text);
 
 // FNV-1a 32-bit with the top bit cleared: the initial hostId for a parameter id.
 uint32_t hashHostId(std::string_view id);

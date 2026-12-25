@@ -60,8 +60,8 @@ cmake --preset package
 cmake --build --preset package
 ```
 
-It has the programs in `bin/`, the plugins without a `graph.json` in `plugins/`, `contracts/`, `LICENSE`, and
-`NOTICE` with the licences of all software in the binaries. A new dependency needs an entry in
+It has the programs in `bin/`, the plugins without a `graph.json` in `plugins/`, `contracts/`, the
+headers for own blocks in `include/`, `LICENSE`, and `NOTICE` with the licences of all software in the binaries. A new dependency needs an entry in
 `cmake/package.cmake`. The version of the package is `engine` in `contracts/versions.json`.
 
 ## Rendering without a DAW
@@ -92,6 +92,36 @@ looked for next to `graph.json` unless `bundle` names another folder. The output
 load, also from an earlier version of the plugin, before `resources` and `parameters` are set.
 
 Exit codes: 0 done, 1 the graph or the job cannot be used, 2 wrong usage, 3 internal error.
+
+## Blocks of a plugin's own
+
+A plugin can bring blocks that the engine does not have, in a library next to its `graph.json`: `blocks.dylib`,
+`blocks.dll` or `blocks.so`. The engine stays as it is. Write the blocks in C++20 with `include/react2ap/block.h`,
+or in any language with the C interface in `include/react2ap/block_library.h`:
+
+```cpp
+#include <cmath>
+#include "react2ap/block.h"
+
+struct Boost : react2ap::own::Block {
+    static constexpr const char* name = "boost";
+    static constexpr react2ap_setting settings[] = {react2ap::own::number("amount", "dB", 0, 24, 6)};
+
+    void process(const react2ap_process_info& info) override {
+        const react2ap::own::Value amount(info, 0);
+        for (int c = 0; c < info.output_channels; ++c)
+            for (int i = 0; i < info.frames; ++i)
+                info.output[c][i] = static_cast<float>(info.input[c][i] * std::pow(10, amount[i] / 20));
+    }
+};
+REACT2AP_BLOCKS(Boost)
+```
+
+Parameters and modulation drive the settings, and the engine takes care of `bypass`. A block reports its latency
+and tail, and must not allocate, lock or wait in `process`. It cannot have the name of a block of the engine. A
+library that does not fit gives the error `E_BLOCK_LIBRARY`, and the plugin stays silent.
+
+`react2ap_runner --blocks <library>` prints the blocks of a library in the form of `contracts/blocks.json`.
 
 ## Running a plugin in a window
 

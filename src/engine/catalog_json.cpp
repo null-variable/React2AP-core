@@ -114,9 +114,8 @@ std::string blockText(const BlockSpec& b) {
 
 }  // namespace
 
-std::string catalogToJson() {
+std::string catalogToJson(std::span<const BlockSpec> catalog) {
     std::string out = "{\n  \"catalogVersion\": \"1.0\",\n  \"blocks\": {\n";
-    const auto catalog = blockCatalog();
     for (size_t i = 0; i < catalog.size(); ++i)
         out += blockText(catalog[i]) + (i + 1 < catalog.size() ? ",\n" : "\n");
     return out + "  }\n}\n";

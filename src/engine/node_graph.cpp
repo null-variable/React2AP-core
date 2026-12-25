@@ -40,6 +40,7 @@ Node boundary(const char* id, const char* type) {
     Node node;
     node.id = id;
     node.type = type;
+    node.block = findBlock(type);
     return node;
 }
 
@@ -98,9 +99,9 @@ NodeGraph::NodeGraph(const Graph& wholeGraph, const Subgraph& subgraph, const Ti
     static const Node input = boundary("sub_in", "busIn");
     static const Node output = boundary("sub_out", "busOut");
     nodes.reserve(subgraph.nodes.size() + 2);
-    nodes.emplace_back(input, *findBlock(input.type));
+    nodes.emplace_back(input, *input.block);
     for (const auto& node : subgraph.nodes) buildNode(node);
-    auto& out = nodes.emplace_back(output, *findBlock(output.type));
+    auto& out = nodes.emplace_back(output, *output.block);
     out.inputs.emplace_back();
     out.alwaysNeeded = true;
     connect(subgraph.edges);
@@ -108,7 +109,7 @@ NodeGraph::NodeGraph(const Graph& wholeGraph, const Subgraph& subgraph, const Ti
 }
 
 void NodeGraph::buildNode(const Node& node) {
-    const auto& spec = *findBlock(node.type);
+    const auto& spec = *node.block;
     auto& n = nodes.emplace_back(node, spec);
     if (n.isInput() || n.isOutput()) return buildBus(n);
 
@@ -138,7 +139,7 @@ void NodeGraph::buildNode(const Node& node) {
         // A stream inside keeps the whole subgraph running.
         for (const auto& inner : n.subgraphs[0]->nodes) n.alwaysNeeded |= inner.alwaysNeeded && !inner.isOutput();
     }
-    n.block = createBlock(node.type, n.settings);
+    n.block = createBlock(node, n.settings);
     if (std::any_of(spec.ports.begin(), spec.ports.end(),
                     [](const PortSpec& port) { return !port.isInput && port.kind == PortKind::midi; }))
         n.midiOutput = std::make_unique<MidiOutput>();
@@ -476,7 +477,7 @@ void NodeGraph::release() {
             port.sum = {};
             for (auto& source : port.sources) source.delay = {};
         }
-        if (n.block) n.block = createBlock(n.node->type, n.settings);
+        if (n.block) n.block = createBlock(*n.node, n.settings);
         for (auto& subgraph : n.subgraphs) subgraph->release();
     }
     voice = nullptr;

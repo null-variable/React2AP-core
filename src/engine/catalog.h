@@ -11,6 +11,8 @@
 
 #include "engine/graph.h"
 
+struct react2ap_block;
+
 namespace react2ap {
 
 // Entry count limits for table settings.
@@ -70,6 +72,7 @@ struct BlockSpec {
     ChannelRule channels = ChannelRule::same;
     ModSource modSource = ModSource::none;
     std::string countSetting;  // The constant int that sets how many numbered ports or settings exist.
+    const react2ap_block* own = nullptr;  // Only for blocks of a plugin's library: their code.
 
     const SettingSpec* findSetting(std::string_view settingName) const;
     const PortSpec* findPort(std::string_view portName, bool isInput) const;
@@ -79,7 +82,7 @@ std::span<const BlockSpec> blockCatalog();
 const BlockSpec* findBlock(std::string_view name);
 
 // The contents of contracts/blocks.json. Deterministic: same catalog, same bytes.
-std::string catalogToJson();
+std::string catalogToJson(std::span<const BlockSpec> blocks = blockCatalog());
 
 // Where a value lies in the setting's range, from 0 to 1 on its scale. Modulation adds up there.
 double toShare(const SettingSpec& setting, double value);

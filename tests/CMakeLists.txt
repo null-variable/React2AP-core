@@ -38,6 +38,7 @@ add_executable(react2ap_tests
   midi_blocks_test.cpp
   modulation_effects_test.cpp
   modulation_test.cpp
+  own_blocks_test.cpp
   parameter_text_test.cpp
   partitioned_convolver_test.cpp
   pitch_detector_test.cpp
@@ -96,6 +97,21 @@ target_compile_definitions(react2ap_tests PRIVATE
   REACT2AP_RUNNER_BINARY="$<TARGET_FILE:react2ap_runner>"
   REACT2AP_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 add_test(NAME react2ap_tests COMMAND react2ap_tests)
+
+# Libraries as plugin developers build them, which only see the public headers.
+add_library(react2ap_own_blocks MODULE own_blocks/blocks.cpp)
+add_library(react2ap_other_interface MODULE own_blocks/refused.c)
+target_compile_definitions(react2ap_other_interface PRIVATE OTHER_INTERFACE)
+add_library(react2ap_bad_blocks MODULE own_blocks/refused.c)
+foreach(library own_blocks other_interface bad_blocks)
+  target_include_directories(react2ap_${library} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+  target_link_libraries(react2ap_${library} PRIVATE react2ap_options)
+  add_dependencies(react2ap_tests react2ap_${library})
+endforeach()
+target_compile_definitions(react2ap_tests PRIVATE
+  REACT2AP_OWN_BLOCKS="$<TARGET_FILE:react2ap_own_blocks>"
+  REACT2AP_OTHER_INTERFACE="$<TARGET_FILE:react2ap_other_interface>"
+  REACT2AP_BAD_BLOCKS="$<TARGET_FILE:react2ap_bad_blocks>")
 
 # Only for a block version that is new: released versions must keep their sound.
 add_custom_target(update-golden
