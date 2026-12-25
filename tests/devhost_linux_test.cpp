@@ -70,9 +70,16 @@ struct Program {
     void start() {
         std::vector<std::string> variables;
         for (char** variable = environ; *variable; ++variable)
-            if (const std::string text = *variable; !text.starts_with("HOME=") && !text.starts_with("ASAN_OPTIONS=")) variables.push_back(text);
+            if (const std::string text = *variable;
+                !text.starts_with("HOME=") && !text.starts_with("ASAN_OPTIONS=") && !text.starts_with("TSAN_OPTIONS="))
+                variables.push_back(text);
         variables.push_back("HOME=" + (folder / "home").string());  // Leaves the real folder alone.
         variables.push_back("ASAN_OPTIONS=detect_leaks=0");         // GTK keeps memory until the end.
+        // GTK and WebKit are built without ThreadSanitizer, which cannot see how their threads wait for each other.
+        // This also leaves out what the C library does for our code, but not what our code reads and writes itself.
+        // GDK also unlocks a mutex that it has not locked, and PulseAudio locks one that another thread has made.
+        write(folder / "tsan.txt", "mutex:libgdk-3.so\nrace:libpulse\n");
+        variables.push_back("TSAN_OPTIONS=ignore_noninstrumented_modules=1 suppressions='" + (folder / "tsan.txt").string() + "'");
         const auto pointers = [](std::vector<std::string>& texts) {
             std::vector<char*> result;
             for (auto& text : texts) result.push_back(text.data());
